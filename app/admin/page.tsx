@@ -39,6 +39,10 @@ import {
   Truck,
   Clock,
   Activity,
+  Send,
+  UserCog,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 
 interface ProductItem {
@@ -138,26 +142,57 @@ interface DeliverySettings {
   rocketNumber: string;
   flashSaleDiscountPercent: number;
   flashSaleEndsAt: string;
+  storeName: string;
+  supportEmail: string;
+  supportPhone: string;
+  warehouseAddress: string;
+  minOrderAmount: number;
+  codEnabled: boolean;
+  maintenanceMode: boolean;
+  defaultCourier: string;
+  slipFooterNote: string;
 }
 
 interface ActivityLogItem {
   id: string;
-  type: "Login" | "Checkout" | "Order" | "Review" | "Audit";
+  type: "Login" | "Checkout" | "Order" | "Review" | "Audit" | "Courier" | "Mail";
   actor: string;
   role?: "admin" | "staff" | "customer";
   detail: string;
   timestamp: string;
 }
 
-type AdminSection =
-  | "overview"
-  | "sales"
+type StaffPermissionKey =
   | "orders"
+  | "courier"
   | "products"
   | "customers"
   | "users"
   | "subscribers"
   | "reviews"
+  | "settings";
+
+interface StaffAccountItem {
+  id: string;
+  name: string;
+  email: string;
+  roleTitle: string;
+  active: boolean;
+  lastActiveAt?: string;
+  permissions: Record<StaffPermissionKey, boolean>;
+}
+
+type AdminSection =
+  | "overview"
+  | "sales"
+  | "orders"
+  | "courier"
+  | "products"
+  | "customers"
+  | "users"
+  | "subscribers"
+  | "reviews"
+  | "staffs"
   | "activity"
   | "settings";
 
@@ -169,11 +204,13 @@ const VALID_SECTIONS: AdminSection[] = [
   "overview",
   "sales",
   "orders",
+  "courier",
   "products",
   "customers",
   "users",
   "subscribers",
   "reviews",
+  "staffs",
   "activity",
   "settings",
 ];
@@ -187,6 +224,7 @@ const CUSTOMER_PROFILE_KEY = "maveron_user";
 const THEME_STORAGE_KEY = "fg_admin_theme_mode";
 const SECTION_STORAGE_KEY = "fg_admin_active_section";
 const ACTIVITY_STORAGE_KEY = "fg_admin_activity_timeline";
+const STAFFS_STORAGE_KEY = "fg_admin_staff_accounts";
 
 const STORE_SUBCATEGORIES = [
   "Men's Fashion",
@@ -216,6 +254,47 @@ const ORDER_STATUSES = [
   "Cancelled",
 ] as const;
 
+const COURIER_PARTNERS = [
+  "Steadfast Courier",
+  "Pathao Courier",
+  "RedX Logistics",
+  "Sundarban Courier",
+  "Paperfly",
+  "SA Paribahan",
+] as const;
+
+const STAFF_PERMISSION_LABELS: { key: StaffPermissionKey; label: string }[] = [
+  { key: "orders", label: "Orders & TrxID" },
+  { key: "courier", label: "Courier Control" },
+  { key: "products", label: "Products & Stock" },
+  { key: "customers", label: "Customers" },
+  { key: "users", label: "Users Activity" },
+  { key: "subscribers", label: "Subscribers Mail" },
+  { key: "reviews", label: "Reviews" },
+  { key: "settings", label: "Settings" },
+];
+
+const DEFAULT_STAFFS: StaffAccountItem[] = [
+  {
+    id: "staff-default-1",
+    name: "Order & Dispatch Staff",
+    email: "dispatch.maveron@gmail.com",
+    roleTitle: "Order & Courier Executive",
+    active: true,
+    lastActiveAt: new Date().toISOString(),
+    permissions: {
+      orders: true,
+      courier: true,
+      products: true,
+      customers: false,
+      users: false,
+      subscribers: false,
+      reviews: true,
+      settings: false,
+    },
+  },
+];
+
 const DEFAULT_DELIVERY_SETTINGS: DeliverySettings = {
   insideMymensinghCharge: 70,
   outsideMymensinghCharge: 130,
@@ -225,6 +304,16 @@ const DEFAULT_DELIVERY_SETTINGS: DeliverySettings = {
   rocketNumber: "015339196489",
   flashSaleDiscountPercent: 15,
   flashSaleEndsAt: "",
+  storeName: "MAVÉRON",
+  supportEmail: "maveron.store@gmail.com",
+  supportPhone: "01782141520",
+  warehouseAddress: "Mymensingh Sadar, Mymensingh, Bangladesh",
+  minOrderAmount: 0,
+  codEnabled: true,
+  maintenanceMode: false,
+  defaultCourier: "Steadfast Courier",
+  slipFooterNote:
+    "Thank you for shopping with MAVÉRON! Please check your parcel in front of the delivery rider.",
 };
 
 function isValidSection(val: string | null | undefined): val is AdminSection {
@@ -398,6 +487,106 @@ function extractArrayFromReviewPayload(
     }
   }
   return [];
+}
+
+function doesRawReviewMatchTarget(
+  rawItem: Record<string, unknown>,
+  idx: number,
+  storageKey: string,
+  target: CustomerReviewItem
+): boolean {
+  const rawId =
+    rawItem?.id !== undefined && rawItem?.id !== null
+      ? String(rawItem.id)
+      : rawItem?._id !== undefined && rawItem?._id !== null
+      ? String(rawItem._id)
+      : null;
+
+  if (rawId && rawId === target.id) return true;
+
+  const fallbackId = `${storageKey}-${idx}-${String(
+    rawItem?.name ?? rawItem?.userName ?? rawItem?.customerName ?? rawItem?.author ?? "user"
+  ).trim() || "user"}`;
+  if (fallbackId === target.id) return true;
+
+  const rawName = String(
+    rawItem?.name ?? rawItem?.userName ?? rawItem?.customerName ?? rawItem?.author ?? ""
+  ).trim();
+  const rawComment = String(
+    rawItem?.comment ?? rawItem?.review ?? rawItem?.text ?? rawItem?.message ?? rawItem?.body ?? ""
+  ).trim();
+  const rawCreatedAt = rawItem?.createdAt ? String(rawItem.createdAt) : undefined;
+
+  if (
+    rawName === target.name &&
+    rawComment === target.comment &&
+    (target.createdAt ? rawCreatedAt === target.createdAt : true)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function persistReviewStatusToLocalStorage(
+  target: CustomerReviewItem,
+  nextStatus: "pending" | "approved" | "rejected"
+) {
+  if (typeof window === "undefined") return;
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const storageKey = localStorage.key(i);
+      if (!storageKey || !storageKey.toLowerCase().includes("review")) {
+        continue;
+      }
+      const rawVal = localStorage.getItem(storageKey);
+      if (!rawVal) continue;
+      try {
+        const parsed = JSON.parse(rawVal);
+        if (Array.isArray(parsed)) {
+          let changed = false;
+          const updatedArr = parsed.map((entry, idx) => {
+            if (!entry || typeof entry !== "object") return entry;
+            const rec = entry as Record<string, unknown>;
+            if (doesRawReviewMatchTarget(rec, idx, storageKey, target)) {
+              changed = true;
+              return { ...rec, status: nextStatus };
+            }
+            return entry;
+          });
+          if (changed) {
+            localStorage.setItem(storageKey, JSON.stringify(updatedArr));
+          }
+        } else if (parsed && typeof parsed === "object") {
+          const obj = parsed as Record<string, unknown>;
+          for (const key of ["reviews", "data", "items", "list"]) {
+            if (Array.isArray(obj[key])) {
+              let changed = false;
+              const updatedList = (obj[key] as unknown[]).map((entry, idx) => {
+                if (!entry || typeof entry !== "object") return entry;
+                const rec = entry as Record<string, unknown>;
+                if (doesRawReviewMatchTarget(rec, idx, storageKey, target)) {
+                  changed = true;
+                  return { ...rec, status: nextStatus };
+                }
+                return entry;
+              });
+              if (changed) {
+                localStorage.setItem(
+                  storageKey,
+                  JSON.stringify({ ...obj, [key]: updatedList })
+                );
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore non-JSON review keys
+      }
+    }
+  } catch (err) {
+    console.error("Failed to persist review status to localStorage:", err);
+  }
 }
 
 function parseOrderDate(raw?: string): Date {
@@ -599,15 +788,39 @@ function extractPaymentInfo(addressText?: string) {
   else if (/rocket/i.test(raw)) method = "Rocket";
 
   const trxMatch = raw.match(
-    /(?:trx(?:id)?|transaction(?:\s*id)?)\s*[:#-]?\s*([a-zA-Z0-9_-]{4,24})/i
+    /(?:trx(?:id)?|transaction(?:\s*id)?)\s*[:#-]?\s*([a-zA-Z0-9,_-]{4,32})/i
   );
-  const trxId = trxMatch ? trxMatch[1] : null;
+  const trxId = trxMatch ? trxMatch[1].replace(/,$/, "") : null;
 
-  return { method, trxId };
+  const advanceMatch = raw.match(/Advance Paid:\s*৳?([0-9,]+)/i);
+  const codDueMatch = raw.match(/COD Due:\s*৳?([0-9,]+)/i);
+  const senderMatch = raw.match(/From:\s*([0-9+]{6,15})/i);
+
+  const cleanStreet = raw.split("•")[0]?.trim() || raw;
+
+  return {
+    method,
+    trxId,
+    advancePaid: advanceMatch ? Number(advanceMatch[1].replace(/,/g, "")) : 0,
+    codDue: codDueMatch ? Number(codDueMatch[1].replace(/,/g, "")) : null,
+    senderNumber: senderMatch ? senderMatch[1] : null,
+    cleanStreet,
+  };
 }
 
 function isWalletMethod(method: string) {
   return method === "bKash" || method === "Nagad" || method === "Rocket";
+}
+
+function getCourierTrackingUrl(courierName?: string, code?: string): string {
+  const c = (courierName || "").toLowerCase();
+  const q = encodeURIComponent((code || "").trim());
+  if (!q) return "";
+  if (c.includes("steadfast")) return `https://steadfast.com.bd/t/${q}`;
+  if (c.includes("pathao"))
+    return `https://merchant.pathao.com/tracking?consignment_id=${q}`;
+  if (c.includes("redx")) return `https://redx.com.bd/track-global-parcel/?trackingId=${q}`;
+  return `/track-order?id=${q}`;
 }
 
 async function compressImageToDataUrl(
@@ -678,6 +891,7 @@ export default function AdminPage() {
   const [globalSearch, setGlobalSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [orderSearch, setOrderSearch] = useState("");
+  const [trxLookupInput, setTrxLookupInput] = useState("");
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<OrderItem | null>(null);
@@ -687,9 +901,29 @@ export default function AdminPage() {
   const [courierDrafts, setCourierDrafts] = useState<
     Record<string, { courierName: string; trackingCode: string }>
   >({});
+  const [courierSearch, setCourierSearch] = useState("");
+  const [courierPartnerFilter, setCourierPartnerFilter] = useState("All");
   const [selectedCustomerPhone, setSelectedCustomerPhone] = useState<
     string | null
   >(null);
+
+  // User Activity Modal State
+  const [selectedUserActivity, setSelectedUserActivity] =
+    useState<LoggedInUserRecord | null>(null);
+
+  // Subscriber Mail Composer State
+  const [mailRecipients, setMailRecipients] = useState<string[]>([]);
+  const [mailSubject, setMailSubject] = useState("");
+  const [mailBody, setMailBody] = useState("");
+  const [sendingMail, setSendingMail] = useState(false);
+
+  // Staff Accounts & Permissions State
+  const [staffAccounts, setStaffAccounts] =
+    useState<StaffAccountItem[]>(DEFAULT_STAFFS);
+  const [newStaffName, setNewStaffName] = useState("");
+  const [newStaffEmail, setNewStaffEmail] = useState("");
+  const [newStaffRoleTitle, setNewStaffRoleTitle] = useState("Order Executive");
+  const [staffActivityFilter, setStaffActivityFilter] = useState("All");
 
   const [autoDeductStock, setAutoDeductStock] = useState(true);
   const [deductedOrderIds, setDeductedOrderIds] = useState<string[]>([]);
@@ -747,7 +981,7 @@ export default function AdminPage() {
   const [editDescription, setEditDescription] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Delivery & Payment Settings State
+  // Delivery & Store Settings State
   const [deliverySettings, setDeliverySettings] = useState<DeliverySettings>(
     DEFAULT_DELIVERY_SETTINGS
   );
@@ -862,7 +1096,7 @@ export default function AdminPage() {
               item.timestamp === timestamp
             )
         );
-        const next = [entry, ...deduped].slice(0, 120);
+        const next = [entry, ...deduped].slice(0, 160);
         try {
           localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(next));
         } catch {
@@ -874,53 +1108,27 @@ export default function AdminPage() {
     [adminActorName, adminRole]
   );
 
-  const loadLocalReviews = useCallback(
+ const loadLocalReviews = useCallback(
     async (): Promise<CustomerReviewItem[]> => {
-      const collected: CustomerReviewItem[] = [];
-      const seenKeys = new Set<string>();
-
-      const pushNormalized = (
-        list: Record<string, unknown>[],
-        sourceKey: string
-      ) => {
-        list.forEach((item, idx) => {
-          const norm = normalizeReviewRecord(item, idx, sourceKey);
-          if (!norm) return;
-          const dedupKey = `${norm.id}::${norm.name}::${norm.comment}`;
-          if (seenKeys.has(dedupKey)) return;
-          seenKeys.add(dedupKey);
-          collected.push(norm);
-        });
-      };
-
-      try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const storageKey = localStorage.key(i);
-          if (!storageKey || !storageKey.toLowerCase().includes("review")) {
-            continue;
-          }
-          const rawVal = localStorage.getItem(storageKey);
-          if (!rawVal) continue;
-          try {
-            const parsed = JSON.parse(rawVal);
-            const arr = extractArrayFromReviewPayload(parsed);
-            pushNormalized(arr, storageKey);
-          } catch {
-            // ignore non-JSON review keys
-          }
-        }
-      } catch (err) {
-        console.error("Failed to scan localStorage reviews:", err);
-      }
-
-      const apiRes = await safeFetchJson("/api/reviews");
+      const apiRes = await safeFetchJson(`/api/reviews?all=true&t=${Date.now()}`);
       if (apiRes.ok) {
         const apiArr = extractArrayFromReviewPayload(apiRes.data);
-        pushNormalized(apiArr, "api-reviews");
+        const normalized: CustomerReviewItem[] = [];
+        const seenIds = new Set<string>();
+
+        apiArr.forEach((item, idx) => {
+          const norm = normalizeReviewRecord(item, idx, "api-reviews");
+          if (!norm || seenIds.has(norm.id)) return;
+          seenIds.add(norm.id);
+          normalized.push(norm);
+        });
+
+        setReviews(normalized);
+        return normalized;
       }
 
-      setReviews(collected);
-      return collected;
+      setReviews([]);
+      return [];
     },
     []
   );
@@ -1250,10 +1458,20 @@ export default function AdminPage() {
         }
       }
 
+      const savedStaffs = localStorage.getItem(STAFFS_STORAGE_KEY);
+      if (savedStaffs) {
+        const parsedStaffs = JSON.parse(savedStaffs);
+        if (Array.isArray(parsedStaffs) && parsedStaffs.length > 0) {
+          setStaffAccounts(parsedStaffs);
+        }
+      }
+
       const savedSettings = localStorage.getItem("fg_admin_delivery_settings");
       if (savedSettings) {
         const parsed = JSON.parse(savedSettings);
         const mergedSettings: DeliverySettings = {
+          ...DEFAULT_DELIVERY_SETTINGS,
+          ...parsed,
           insideMymensinghCharge: Number(
             parsed.insideMymensinghCharge ?? parsed.insideDhakaCharge ?? 70
           ),
@@ -1274,6 +1492,7 @@ export default function AdminPage() {
             parsed.flashSaleDiscountPercent ?? 15
           ),
           flashSaleEndsAt: String(parsed.flashSaleEndsAt || ""),
+          minOrderAmount: Number(parsed.minOrderAmount ?? 0),
         };
         setDeliverySettings(mergedSettings);
         setFlashDiscountInput(String(mergedSettings.flashSaleDiscountPercent));
@@ -1995,8 +2214,12 @@ export default function AdminPage() {
     }
   };
 
-  const handleTogglePaymentVerified = async (order: OrderItem) => {
-    const nextVerified = !order.paymentVerified;
+  const handleTogglePaymentVerified = async (
+    order: OrderItem,
+    forceState?: boolean
+  ) => {
+    const nextVerified =
+      typeof forceState === "boolean" ? forceState : !order.paymentVerified;
     setOrders((prev) =>
       prev.map((o) =>
         o._id === order._id ? { ...o, paymentVerified: nextVerified } : o
@@ -2007,14 +2230,17 @@ export default function AdminPage() {
         ? { ...prev, paymentVerified: nextVerified }
         : prev
     );
+    const pay = extractPaymentInfo(order.address);
     appendActivityLog(
       "Order",
-      `Order #${order._id.slice(-6)} payment marked ${
-        nextVerified ? "Paid / Verified" : "COD Due"
-      }`
+      `Order #${order._id.slice(-6)} ${
+        pay.trxId ? `(TrxID: ${pay.trxId}) ` : ""
+      }payment marked ${nextVerified ? "Verified / Paid" : "Unverified / COD Due"}`
     );
     showToast(
-      nextVerified ? "পেমেন্ট Paid হিসেবে ভেরিফাইড" : "COD Due হিসেবে চিহ্নিত"
+      nextVerified
+        ? "TrxID / পেমেন্ট Verified হিসেবে চিহ্নিত হয়েছে"
+        : "পেমেন্ট Unverified হিসেবে চিহ্নিত"
     );
 
     fetch(`/api/orders/${order._id}`, {
@@ -2025,15 +2251,23 @@ export default function AdminPage() {
     }).catch(() => {});
   };
 
-  const handleSaveCourierTracking = async (order: OrderItem) => {
+  const handleSaveCourierTracking = async (
+    order: OrderItem,
+    overrideStatus?: string
+  ) => {
     const draft = courierDrafts[order._id] || {
-      courierName: order.courierName || "Pathao / Steadfast",
+      courierName:
+        order.courierName || deliverySettings.defaultCourier || "Steadfast Courier",
       trackingCode: order.courierTrackingCode || "",
     };
     const nextStatus =
-      draft.trackingCode.trim() && order.status === "Packed"
+      overrideStatus ||
+      (draft.trackingCode.trim() &&
+      (order.status === "Pending" ||
+        order.status === "Confirmed" ||
+        order.status === "Packed")
         ? "Shipped"
-        : order.status;
+        : order.status);
 
     setOrders((prev) =>
       prev.map((o) =>
@@ -2048,12 +2282,12 @@ export default function AdminPage() {
       )
     );
     appendActivityLog(
-      "Order",
-      `Courier tracking updated for #${order._id.slice(-6)}: ${
-        draft.courierName
-      } (${draft.trackingCode || "no code"})`
+      "Courier",
+      `Courier updated for #${order._id.slice(-6)}: ${draft.courierName} (${
+        draft.trackingCode || "no code"
+      }) → [${nextStatus}]`
     );
-    showToast("কুরিয়ার ট্র্যাকিং তথ্য সেভ হয়েছে");
+    showToast("কুরিয়ার পার্সেল ও ট্র্যাকিং তথ্য আপডেট হয়েছে");
 
     fetch(`/api/orders/${order._id}`, {
       method: "PATCH",
@@ -2119,6 +2353,182 @@ export default function AdminPage() {
     }
   };
 
+  const handleToggleMailRecipient = (email: string) => {
+    setMailRecipients((prev) =>
+      prev.includes(email) ? prev.filter((e) => e !== email) : [...prev, email]
+    );
+  };
+
+  const handleSendCompanyMailToSubscribers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targets =
+      mailRecipients.length > 0
+        ? mailRecipients
+        : filteredSubscribers.map((s) => s.email);
+
+    if (targets.length === 0) {
+      showToast("অন্তত ১টি সাবস্ক্রাইবার ইমেইল সিলেক্ট করুন");
+      return;
+    }
+    if (!mailSubject.trim() || !mailBody.trim()) {
+      showToast("ইমেইলের Subject এবং Message লিখুন");
+      return;
+    }
+
+    setSendingMail(true);
+    const senderMail = deliverySettings.supportEmail || SUPPORT_EMAIL;
+
+    try {
+      const res = await fetch("/api/subscribers/send-mail", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          from: senderMail,
+          recipients: targets,
+          subject: mailSubject.trim(),
+          message: mailBody.trim(),
+        }),
+      });
+      const data = await safeParseJson(res);
+
+      if (res.ok && data.success) {
+        appendActivityLog(
+          "Mail",
+          `Sent company email from ${senderMail} to ${targets.length} subscriber(s): "${mailSubject.trim()}"`
+        );
+        showToast(
+          `${senderMail} থেকে ${targets.length} জন সাবস্ক্রাইবারকে মেইল পাঠানো হয়েছে`
+        );
+        setMailSubject("");
+        setMailBody("");
+      } else {
+        const bccList = encodeURIComponent(targets.join(","));
+        const subj = encodeURIComponent(mailSubject.trim());
+        const body = encodeURIComponent(
+          `${mailBody.trim()}\n\n--\n${deliverySettings.storeName} (${senderMail})`
+        );
+        window.open(
+          `mailto:${encodeURIComponent(senderMail)}?bcc=${bccList}&subject=${subj}&body=${body}`,
+          "_blank"
+        );
+        appendActivityLog(
+          "Mail",
+          `Opened company mail compose (${senderMail}) for ${targets.length} subscriber(s)`
+        );
+        showToast(
+          `কোম্পানি মেইল (${senderMail}) ওপেন করা হয়েছে (${targets.length} recipients)`
+        );
+      }
+    } catch {
+      const bccList = encodeURIComponent(targets.join(","));
+      const subj = encodeURIComponent(mailSubject.trim());
+      const body = encodeURIComponent(mailBody.trim());
+      window.open(
+        `mailto:${encodeURIComponent(senderMail)}?bcc=${bccList}&subject=${subj}&body=${body}`,
+        "_blank"
+      );
+      showToast(`কোম্পানি মেইল (${senderMail}) ওপেন করা হয়েছে`);
+    } finally {
+      setSendingMail(false);
+    }
+  };
+
+  const handleAddStaffAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStaffName.trim() || !newStaffEmail.trim()) {
+      showToast("স্টাফের নাম ও ইমেইল দিন");
+      return;
+    }
+    const created: StaffAccountItem = {
+      id: `staff-${Date.now()}`,
+      name: newStaffName.trim(),
+      email: newStaffEmail.trim().toLowerCase(),
+      roleTitle: newStaffRoleTitle.trim() || "Store Staff",
+      active: true,
+      lastActiveAt: new Date().toISOString(),
+      permissions: {
+        orders: true,
+        courier: true,
+        products: true,
+        customers: false,
+        users: false,
+        subscribers: false,
+        reviews: true,
+        settings: false,
+      },
+    };
+    const nextList = [created, ...staffAccounts];
+    setStaffAccounts(nextList);
+    try {
+      localStorage.setItem(STAFFS_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore
+    }
+    appendActivityLog(
+      "Audit",
+      `Added staff member "${created.name}" (${created.roleTitle})`
+    );
+    setNewStaffName("");
+    setNewStaffEmail("");
+    showToast(`নতুন স্টাফ "${created.name}" যুক্ত হয়েছে`);
+  };
+
+  const handleToggleStaffPermission = (
+    staffId: string,
+    permKey: StaffPermissionKey
+  ) => {
+    let changedLabel = "";
+    const nextList = staffAccounts.map((st) => {
+      if (st.id !== staffId) return st;
+      const nextVal = !st.permissions[permKey];
+      changedLabel = `${st.name}: ${permKey.toUpperCase()} access ${
+        nextVal ? "GRANTED" : "REVOKED"
+      }`;
+      return {
+        ...st,
+        permissions: {
+          ...st.permissions,
+          [permKey]: nextVal,
+        },
+      };
+    });
+    setStaffAccounts(nextList);
+    try {
+      localStorage.setItem(STAFFS_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore
+    }
+    if (changedLabel) {
+      appendActivityLog("Audit", `Staff permission updated — ${changedLabel}`);
+      showToast(changedLabel);
+    }
+  };
+
+  const handleToggleStaffActive = (staffId: string) => {
+    const nextList = staffAccounts.map((st) =>
+      st.id === staffId ? { ...st, active: !st.active } : st
+    );
+    setStaffAccounts(nextList);
+    try {
+      localStorage.setItem(STAFFS_STORAGE_KEY, JSON.stringify(nextList));
+    } catch {
+      // ignore
+    }
+    const target = nextList.find((s) => s.id === staffId);
+    if (target) {
+      appendActivityLog(
+        "Audit",
+        `Staff "${target.name}" status set to ${
+          target.active ? "Active" : "Suspended"
+        }`
+      );
+      showToast(
+        `${target.name} এখন ${target.active ? "Active" : "Suspended"}`
+      );
+    }
+  };
+
   const handleDeleteLocalUser = async (user: LoggedInUserRecord) => {
     try {
       if (!user.isLocalOnly && user.id) {
@@ -2151,79 +2561,81 @@ export default function AdminPage() {
         }
       }
       setLoggedInUsers((prev) => prev.filter((u) => u.email !== user.email));
+      if (selectedUserActivity?.email === user.email) {
+        setSelectedUserActivity(null);
+      }
       showToast(`${user.email} ইউজার তথ্য মুছে ফেলা হয়েছে`);
     } catch {
       showToast("ইউজার তথ্য মুছতে সমস্যা হয়েছে");
     }
   };
 
-  const handleModerateReview = async (
+ const handleModerateReview = async (
     id: string,
     nextStatus: "approved" | "rejected"
   ) => {
     const target = reviews.find((r) => r.id === id);
-    setReviews((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status: nextStatus } : r))
-    );
-    appendActivityLog(
-      "Review",
-      `Review by ${target?.name || id} marked as "${nextStatus}"`
-    );
-    showToast(
-      nextStatus === "approved"
-        ? "রিভিউ Approved (Live) হয়েছে"
-        : "রিভিউ Rejected হয়েছে"
-    );
 
-    fetch(`/api/reviews/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ status: nextStatus }),
-    }).catch(() => {});
+    try {
+      const res = await fetch("/api/reviews", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ id, status: nextStatus }),
+      });
+      const data = await safeParseJson(res);
+
+      if (res.ok && data.success) {
+        setReviews((prev) =>
+          prev.map((r) => (r.id === id ? { ...r, status: nextStatus } : r))
+        );
+        if (target) {
+          persistReviewStatusToLocalStorage(target, nextStatus);
+        }
+        appendActivityLog(
+          "Review",
+          `Review by ${target?.name || id} marked as "${nextStatus}"`
+        );
+        showToast(
+          nextStatus === "approved"
+            ? "রিভিউ Approved (Live) হয়েছে"
+            : "রিভিউ Rejected হয়েছে"
+        );
+        await loadLocalReviews();
+      } else {
+        showToast(
+          String(data.message || "রিভিউ স্ট্যাটাস আপডেট করা যায়নি")
+        );
+      }
+    } catch (err) {
+      console.error("Failed to moderate review:", err);
+      showToast("রিভিউ আপডেট করতে সমস্যা হয়েছে");
+    }
   };
 
   const handleDeleteReview = async (id: string) => {
-    setReviews((prev) => prev.filter((r) => r.id !== id));
     try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const storageKey = localStorage.key(i);
-        if (!storageKey || !storageKey.toLowerCase().includes("review")) {
-          continue;
-        }
-        const rawVal = localStorage.getItem(storageKey);
-        if (!rawVal) continue;
-        try {
-          const parsed = JSON.parse(rawVal);
-          if (Array.isArray(parsed)) {
-            const filtered = parsed.filter((item, idx) => {
-              const norm = normalizeReviewRecord(
-                (item || {}) as Record<string, unknown>,
-                idx,
-                storageKey
-              );
-              return norm?.id !== id;
-            });
-            localStorage.setItem(storageKey, JSON.stringify(filtered));
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      try {
-        await fetch(`/api/reviews?id=${encodeURIComponent(id)}`, {
+      const res = await fetch(
+        `/api/reviews?id=${encodeURIComponent(id)}&t=${Date.now()}`,
+        {
           method: "DELETE",
+          cache: "no-store",
           credentials: "include",
-        });
-      } catch {
-        // ignore
-      }
+        }
+      );
+      const data = await safeParseJson(res);
 
-      appendActivityLog("Audit", `Deleted review #${id}`);
-      showToast("রিভিউ মুছে ফেলা হয়েছে");
-    } catch {
-      showToast("রিভিউ মুছতে সমস্যা হয়েছে");
+      if (res.ok && data.success) {
+        setReviews((prev) => prev.filter((r) => r.id !== id));
+        appendActivityLog("Audit", `Deleted review #${id}`);
+        showToast("রিভিউ মুছে ফেলা হয়েছে");
+        await loadLocalReviews();
+      } else {
+        showToast(String(data.message || "রিভিউ ডিলিট করা যায়নি"));
+      }
+    } catch (err) {
+      console.error("Failed to delete review:", err);
+      showToast("রিভিউ ডিলিট করতে সমস্যা হয়েছে");
     }
   };
 
@@ -2255,11 +2667,11 @@ export default function AdminPage() {
       })
       .join("\n");
     const summary = [
-      `Store: ${BRAND_NAME}`,
+      `Store: ${deliverySettings.storeName || BRAND_NAME}`,
       `Order ID: ${ord._id}`,
       `Status: ${ord.status || "Pending"}`,
       `Payment: ${pay.method}${pay.trxId ? ` (TrxID: ${pay.trxId})` : ""} (${
-        ord.paymentVerified ? "Paid" : "COD Due"
+        ord.paymentVerified ? "Verified / Paid" : "COD Due"
       })`,
       ord.courierTrackingCode
         ? `Courier: ${ord.courierName || "Courier"} (${ord.courierTrackingCode})`
@@ -2278,6 +2690,7 @@ export default function AdminPage() {
   const handleSaveDeliverySettings = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned: DeliverySettings = {
+      ...deliverySettings,
       insideMymensinghCharge: Math.max(
         0,
         Number(deliverySettings.insideMymensinghCharge) || 0
@@ -2290,6 +2703,7 @@ export default function AdminPage() {
         0,
         Number(deliverySettings.freeDeliveryThreshold) || 0
       ),
+      minOrderAmount: Math.max(0, Number(deliverySettings.minOrderAmount) || 0),
       bkashNumber:
         deliverySettings.bkashNumber.trim() ||
         DEFAULT_DELIVERY_SETTINGS.bkashNumber,
@@ -2304,6 +2718,8 @@ export default function AdminPage() {
         Math.min(80, Number(deliverySettings.flashSaleDiscountPercent) || 15)
       ),
       flashSaleEndsAt: deliverySettings.flashSaleEndsAt || "",
+      storeName: deliverySettings.storeName.trim() || BRAND_NAME,
+      supportEmail: deliverySettings.supportEmail.trim() || SUPPORT_EMAIL,
     };
     setDeliverySettings(cleaned);
     setFlashDiscountInput(String(cleaned.flashSaleDiscountPercent));
@@ -2314,9 +2730,9 @@ export default function AdminPage() {
       );
       appendActivityLog(
         "Audit",
-        `Updated delivery (৳${cleaned.insideMymensinghCharge}/৳${cleaned.outsideMymensinghCharge}) & flash sale (${cleaned.flashSaleDiscountPercent}%) settings`
+        `Updated store, delivery (৳${cleaned.insideMymensinghCharge}/৳${cleaned.outsideMymensinghCharge}), courier & flash sale settings`
       );
-      showToast("ডেলিভারি, ওয়ালেট ও ফ্ল্যাশ সেল সেটিংস সেভ হয়েছে");
+      showToast("সব স্টোর, ডেলিভারি, কুরিয়ার ও পেমেন্ট সেটিংস সেভ হয়েছে");
     } catch {
       showToast("সেটিংস সেভ করা যায়নি");
     }
@@ -2326,6 +2742,20 @@ export default function AdminPage() {
   const effectiveProductQuery = (productSearch || globalSearch)
     .trim()
     .toLowerCase();
+
+  // TrxID Cross-Check Matches
+  const trxMatchedOrders = useMemo(() => {
+    const q = trxLookupInput.trim().toLowerCase();
+    if (!q) return [];
+    return orders.filter((ord) => {
+      const pay = extractPaymentInfo(ord.address);
+      return (
+        (pay.trxId && pay.trxId.toLowerCase().includes(q)) ||
+        (ord.address || "").toLowerCase().includes(q) ||
+        (pay.senderNumber && pay.senderNumber.includes(q))
+      );
+    });
+  }, [orders, trxLookupInput]);
 
   const filteredOrders = useMemo(() => {
     return orders.filter((ord) => {
@@ -2344,6 +2774,26 @@ export default function AdminPage() {
       return matchesStatus && matchesQuery;
     });
   }, [orders, statusFilter, effectiveOrderQuery]);
+
+  // Courier Section Filtered List
+  const courierOrders = useMemo(() => {
+    const q = (courierSearch || globalSearch).trim().toLowerCase();
+    return orders.filter((ord) => {
+      const partner = (ord.courierName || "").toLowerCase();
+      const matchesPartner =
+        courierPartnerFilter === "All" ||
+        (courierPartnerFilter === "Unassigned" && !ord.courierTrackingCode) ||
+        partner.includes(courierPartnerFilter.toLowerCase());
+      const matchesQuery =
+        !q ||
+        ord._id.toLowerCase().includes(q) ||
+        ord.customerName.toLowerCase().includes(q) ||
+        ord.phone.toLowerCase().includes(q) ||
+        (ord.courierTrackingCode || "").toLowerCase().includes(q) ||
+        (ord.courierName || "").toLowerCase().includes(q);
+      return matchesPartner && matchesQuery;
+    });
+  }, [orders, courierSearch, globalSearch, courierPartnerFilter]);
 
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
@@ -2391,6 +2841,38 @@ export default function AdminPage() {
     );
   }, [loggedInUsers, globalSearch]);
 
+  // Complete Activity Breakdown for Selected User Modal
+  const selectedUserActivityDetails = useMemo(() => {
+    if (!selectedUserActivity) return null;
+    const uName = selectedUserActivity.name.trim().toLowerCase();
+    const uEmail = selectedUserActivity.email.trim().toLowerCase();
+
+    const matchedOrders = orders.filter(
+      (o) =>
+        o.customerName.trim().toLowerCase() === uName ||
+        (o.address || "").toLowerCase().includes(uEmail)
+    );
+    const matchedReviews = reviews.filter(
+      (r) => r.name.trim().toLowerCase() === uName
+    );
+    const matchedTimeline = activityLogs.filter(
+      (a) =>
+        a.actor.toLowerCase().includes(uEmail) ||
+        a.actor.toLowerCase().includes(uName) ||
+        a.detail.toLowerCase().includes(uEmail)
+    );
+    const totalSpent = matchedOrders
+      .filter((o) => o.status !== "Cancelled" && o.status !== "Returned")
+      .reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
+
+    return {
+      matchedOrders,
+      matchedReviews,
+      matchedTimeline,
+      totalSpent,
+    };
+  }, [selectedUserActivity, orders, reviews, activityLogs]);
+
   const filteredActivityLogs = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
     return activityLogs.filter((item) => {
@@ -2404,6 +2886,17 @@ export default function AdminPage() {
       return matchesType && matchesQuery;
     });
   }, [activityLogs, activityFilter, globalSearch]);
+
+  const staffOnlyLogs = useMemo(() => {
+    return activityLogs.filter((item) => {
+      const isStaffOrAdmin = item.role === "admin" || item.role === "staff";
+      if (!isStaffOrAdmin) return false;
+      if (staffActivityFilter === "All") return true;
+      return item.actor
+        .toLowerCase()
+        .includes(staffActivityFilter.toLowerCase());
+    });
+  }, [activityLogs, staffActivityFilter]);
 
   const salesReport = useMemo(() => {
     const activeOrders = orders.filter(
@@ -2555,6 +3048,9 @@ export default function AdminPage() {
     const deliveredCount = orders.filter(
       (o) => o.status === "Delivered"
     ).length;
+    const dispatchedCount = orders.filter((o) =>
+      Boolean(o.courierTrackingCode)
+    ).length;
     const lowStockCount = products.filter(
       (p) => typeof p.stock === "number" && p.stock <= 3
     ).length;
@@ -2578,6 +3074,7 @@ export default function AdminPage() {
       revenue,
       pendingCount,
       deliveredCount,
+      dispatchedCount,
       lowStockCount,
       categoryCounts,
       recentSeries,
@@ -2748,6 +3245,12 @@ export default function AdminPage() {
       badge: stats.pendingCount > 0 ? stats.pendingCount : undefined,
     },
     {
+      key: "courier",
+      label: "Courier",
+      icon: <Truck className="w-4 h-4" />,
+      badge: stats.dispatchedCount,
+    },
+    {
       key: "products",
       label: "Products",
       icon: <Package className="w-4 h-4" />,
@@ -2779,6 +3282,13 @@ export default function AdminPage() {
       label: "Reviews",
       icon: <Star className="w-4 h-4" />,
       badge: reviews.length,
+    },
+    {
+      key: "staffs",
+      label: "Staffs Activity",
+      icon: <UserCog className="w-4 h-4" />,
+      badge: staffAccounts.length,
+      adminOnly: true,
     },
     {
       key: "activity",
@@ -2855,7 +3365,7 @@ export default function AdminPage() {
                   <h2
                     className={`text-lg font-bold tracking-wider leading-tight ${ui.textPrimary}`}
                   >
-                    {BRAND_NAME}
+                    {deliverySettings.storeName || BRAND_NAME}
                   </h2>
                 </div>
               </div>
@@ -2948,7 +3458,7 @@ export default function AdminPage() {
                     <h2
                       className={`text-base font-bold tracking-wider ${ui.textPrimary}`}
                     >
-                      {BRAND_NAME}
+                      {deliverySettings.storeName || BRAND_NAME}
                     </h2>
                   </div>
                   <button
@@ -3035,7 +3545,9 @@ export default function AdminPage() {
                 <h1
                   className={`text-base sm:text-lg font-bold capitalize truncate ${ui.textPrimary}`}
                 >
-                  {activeSection}
+                  {activeSection === "staffs"
+                    ? "Staffs Activity & Access"
+                    : activeSection}
                 </h1>
                 <span
                   className={`hidden sm:inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border uppercase ${ui.secondaryBtn}`}
@@ -3052,7 +3564,7 @@ export default function AdminPage() {
                 <Search className={`w-4 h-4 mr-2 shrink-0 ${ui.textMuted}`} />
                 <input
                   type="text"
-                  placeholder="Search orders, users, items..."
+                  placeholder="Search orders, TrxID, users..."
                   value={globalSearch}
                   onChange={(e) => setGlobalSearch(e.target.value)}
                   className={`bg-transparent text-xs sm:text-sm outline-none w-full ${ui.textPrimary} placeholder:${ui.textMuted}`}
@@ -3135,14 +3647,14 @@ export default function AdminPage() {
 
               <div className={`p-4 sm:p-5 rounded-2xl border ${ui.cardBg}`}>
                 <p className={`text-xs font-medium ${ui.textMuted}`}>
-                  Pending / Unpaid Orders
+                  Pending / Courier Dispatch
                 </p>
                 <p
                   className={`text-xl sm:text-2xl font-bold mt-1 ${ui.textPrimary}`}
                 >
                   {stats.pendingCount}{" "}
                   <span className={`text-xs font-semibold ${ui.textMuted}`}>
-                    / {orders.length} total
+                    / {stats.dispatchedCount} shipped
                   </span>
                 </p>
                 <p
@@ -3451,7 +3963,7 @@ export default function AdminPage() {
                                   >
                                     {pay.method}
                                     {pay.trxId ? ` • ${pay.trxId}` : ""} •{" "}
-                                    {ord.paymentVerified ? "Paid" : "COD Due"}
+                                    {ord.paymentVerified ? "Verified" : "Pending"}
                                   </span>
                                 )}
                               </div>
@@ -3785,316 +4297,655 @@ export default function AdminPage() {
               </div>
             )}
 
-            {/* ORDERS SECTION */}
+            {/* ORDERS SECTION + TRX ID CROSS-CHECK VERIFICATION */}
             {activeSection === "orders" && (
-              <div
-                className={`p-4 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
-              >
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                  <div>
-                    <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                      Customer Orders &amp; Dispatch ({filteredOrders.length})
-                    </h2>
-                    <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                      Pipeline: Pending → Confirmed → Packed → Shipped → Delivered / Returned / Cancelled
-                    </p>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row gap-2.5">
-                    <div
-                      className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
-                    >
-                      <Search className={`w-4 h-4 mr-2 ${ui.textMuted}`} />
-                      <input
-                        type="text"
-                        placeholder="Phone, ID or tracking..."
-                        value={orderSearch}
-                        onChange={(e) => setOrderSearch(e.target.value)}
-                        className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-52 ${ui.textPrimary}`}
-                      />
+              <div className="space-y-5">
+                {/* 1. TrxID Cross-Check & Payment Verification Tool */}
+                <div
+                  className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${ui.cardBg}`}
+                >
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                      <h3
+                        className={`text-sm sm:text-base font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                      >
+                        <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                        TrxID Cross-Check &amp; Payment Verification
+                      </h3>
+                      <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                        bKash / Nagad / Rocket মেসেজের TrxID বা সেন্ডার নম্বর বসিয়ে ক্রস-চেক ও ভেরিফাই করুন।
+                      </p>
                     </div>
 
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      className={`border rounded-xl px-3 py-2 text-xs sm:text-sm font-medium outline-none cursor-pointer ${ui.mutedInputBg}`}
+                    <div className="flex items-center gap-2 w-full md:w-auto">
+                      <div
+                        className={`flex items-center rounded-xl px-3 py-2 border flex-1 md:w-72 ${ui.inputBg}`}
+                      >
+                        <CreditCard
+                          className={`w-4 h-4 mr-2 shrink-0 ${ui.textMuted}`}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Paste TrxID or Sender Number..."
+                          value={trxLookupInput}
+                          onChange={(e) => setTrxLookupInput(e.target.value)}
+                          className={`bg-transparent text-xs sm:text-sm font-mono outline-none w-full ${ui.textPrimary}`}
+                        />
+                        {trxLookupInput && (
+                          <button
+                            type="button"
+                            onClick={() => setTrxLookupInput("")}
+                            className={`cursor-pointer ${ui.textMuted}`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {trxLookupInput.trim() && (
+                    <div
+                      className={`rounded-xl border p-3 space-y-2 ${ui.subCardBg}`}
                     >
-                      <option value="All">All Statuses</option>
-                      {ORDER_STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
+                      {trxMatchedOrders.length === 0 ? (
+                        <div className="flex items-center gap-2 text-xs text-rose-400 font-semibold">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>
+                            &ldquo;{trxLookupInput}&rdquo; TrxID-র সাথে কোনো অর্ডার মেলেনি!
+                          </span>
+                        </div>
+                      ) : (
+                        trxMatchedOrders.map((mOrd) => {
+                          const mPay = extractPaymentInfo(mOrd.address);
+                          return (
+                            <div
+                              key={mOrd._id}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="space-y-0.5">
+                                <p className={`font-bold ${ui.textPrimary}`}>
+                                  Match Found: #{mOrd._id.slice(-6)} —{" "}
+                                  {mOrd.customerName} ({mOrd.phone})
+                                </p>
+                                <p className={ui.textSecondary}>
+                                  Method: <strong>{mPay.method}</strong> |
+                                  TrxID:{" "}
+                                  <strong className="font-mono">
+                                    {mPay.trxId || "N/A"}
+                                  </strong>{" "}
+                                  {mPay.senderNumber
+                                    ? `| From: ${mPay.senderNumber}`
+                                    : ""}{" "}
+                                  | Advance: ৳{mPay.advancePaid} | Total: ৳
+                                  {Number(mOrd.totalAmount).toLocaleString()}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleTogglePaymentVerified(mOrd, true)
+                                  }
+                                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                                    mOrd.paymentVerified
+                                      ? isDay
+                                        ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                        : "bg-emerald-950 text-emerald-300 border border-emerald-700"
+                                      : ui.primaryBtn
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  {mOrd.paymentVerified
+                                    ? "Verified ✓"
+                                    : "Verify & Approve TrxID"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOrder(mOrd)}
+                                  className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                                >
+                                  Inspect
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Orders List */}
+                <div
+                  className={`p-4 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
+                >
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                      <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
+                        Customer Orders ({filteredOrders.length})
+                      </h2>
+                      <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                        Pipeline: Pending → Confirmed → Packed → Shipped → Delivered / Returned / Cancelled
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <div
+                        className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
+                      >
+                        <Search className={`w-4 h-4 mr-2 ${ui.textMuted}`} />
+                        <input
+                          type="text"
+                          placeholder="Phone, ID or TrxID..."
+                          value={orderSearch}
+                          onChange={(e) => setOrderSearch(e.target.value)}
+                          className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-52 ${ui.textPrimary}`}
+                        />
+                      </div>
+
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className={`border rounded-xl px-3 py-2 text-xs sm:text-sm font-medium outline-none cursor-pointer ${ui.mutedInputBg}`}
+                      >
+                        <option value="All">All Statuses</option>
+                        {ORDER_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {loadingData && orders.length === 0 ? (
+                    <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
+                      Loading orders...
+                    </p>
+                  ) : filteredOrders.length === 0 ? (
+                    <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
+                      কোনো অর্ডার পাওয়া যায়নি।
+                    </p>
+                  ) : (
+                    <div className="space-y-4">
+                      {filteredOrders.map((order) => {
+                        const pay = extractPaymentInfo(order.address);
+                        const wallet = isWalletMethod(pay.method);
+                        const isStockDeducted = deductedOrderIds.includes(
+                          order._id
+                        );
+
+                        return (
+                          <div
+                            key={order._id}
+                            className={`border rounded-2xl p-4 space-y-3.5 ${ui.subCardBg}`}
+                          >
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                              <div className="space-y-1.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadgeStyle(
+                                      order.status || "Pending",
+                                      isDay
+                                    )}`}
+                                  >
+                                    {order.status || "Pending"}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleTogglePaymentVerified(order)
+                                    }
+                                    title="Click to cross-check & verify payment"
+                                    className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border cursor-pointer ${
+                                      order.paymentVerified
+                                        ? isDay
+                                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                          : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
+                                        : wallet
+                                        ? isDay
+                                          ? "bg-amber-50 text-amber-700 border-amber-200"
+                                          : "bg-amber-950/70 text-amber-300 border-amber-800/60"
+                                        : ui.secondaryBtn
+                                    }`}
+                                  >
+                                    <CreditCard className="w-3 h-3" />
+                                    {pay.method}
+                                    {pay.trxId ? ` • TrxID: ${pay.trxId}` : ""} •{" "}
+                                    {order.paymentVerified
+                                      ? "Verified ✓"
+                                      : "Unverified"}
+                                  </button>
+
+                                  {order.courierTrackingCode && (
+                                    <span
+                                      className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
+                                    >
+                                      {order.courierName || "Courier"}:{" "}
+                                      {order.courierTrackingCode}
+                                    </span>
+                                  )}
+
+                                  {isStockDeducted && (
+                                    <span
+                                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                        isDay
+                                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                          : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
+                                      }`}
+                                    >
+                                      Stock Deducted
+                                    </span>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyText(
+                                        order._id,
+                                        order._id,
+                                        "Order ID কপি করা হয়েছে"
+                                      )
+                                    }
+                                    className={`inline-flex items-center gap-1 text-[11px] font-mono border px-2 py-0.5 rounded-md cursor-pointer ${ui.secondaryBtn}`}
+                                    title="Copy Order ID"
+                                  >
+                                    <span>ID: {order._id}</span>
+                                    {copiedId === order._id ? (
+                                      <Check className="w-3 h-3 text-emerald-500" />
+                                    ) : (
+                                      <Copy className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                </div>
+
+                                <p
+                                  className={`font-bold text-sm sm:text-base ${ui.textPrimary}`}
+                                >
+                                  {order.customerName} —{" "}
+                                  <span
+                                    className={`font-mono ${ui.textSecondary}`}
+                                  >
+                                    {order.phone}
+                                  </span>
+                                </p>
+
+                                <p
+                                  className={`text-xs sm:text-sm break-words ${ui.textMuted}`}
+                                >
+                                  {order.address}
+                                </p>
+
+                                <p
+                                  className={`text-xs sm:text-sm ${ui.textSecondary}`}
+                                >
+                                  <span
+                                    className={`font-semibold ${ui.textMuted}`}
+                                  >
+                                    Items:
+                                  </span>{" "}
+                                  {order.items
+                                    ?.map((i) => {
+                                      const meta = [i.size, i.color]
+                                        .filter(Boolean)
+                                        .join(", ");
+                                      return `${i.name}${
+                                        meta ? ` (${meta})` : ""
+                                      } ×${i.quantity}`;
+                                    })
+                                    .join(", ")}
+                                </p>
+
+                                <p
+                                  className={`text-sm font-bold ${ui.textPrimary}`}
+                                >
+                                  Total: ৳
+                                  {Number(order.totalAmount).toLocaleString()}
+                                  {order.createdAt ? (
+                                    <span
+                                      className={`text-xs font-normal ml-2 ${ui.textMuted}`}
+                                    >
+                                      • {formatDateTimeBD(order.createdAt)}
+                                    </span>
+                                  ) : null}
+                                </p>
+                              </div>
+
+                              <div className="flex flex-wrap sm:flex-nowrap items-end gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setPackingSlipOrder(order)}
+                                  className={`inline-flex items-center gap-1 border px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  Packing Slip
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOrder(order)}
+                                  className={`inline-flex items-center gap-1 border px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  Details
+                                </button>
+
+                                {adminRole === "admin" && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingOrderId === order._id}
+                                    onClick={() => handleDeleteOrder(order._id)}
+                                    title="Delete order"
+                                    className={`inline-flex items-center gap-1 border px-2.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 cursor-pointer ${
+                                      isDay
+                                        ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
+                                        : "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/60"
+                                    }`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    {deletingOrderId === order._id
+                                      ? "..."
+                                      : "Delete"}
+                                  </button>
+                                )}
+
+                                <div>
+                                  <label
+                                    className={`block text-[11px] font-medium mb-1 ${ui.textMuted}`}
+                                  >
+                                    Update Status
+                                  </label>
+                                  <select
+                                    disabled={updatingOrderId === order._id}
+                                    value={order.status || "Pending"}
+                                    onChange={(e) =>
+                                      handleStatusChange(
+                                        order._id,
+                                        e.target.value
+                                      )
+                                    }
+                                    className={`border rounded-xl px-3 py-2 text-sm font-medium outline-none disabled:opacity-50 cursor-pointer ${ui.inputBg}`}
+                                  >
+                                    {ORDER_STATUSES.map((st) => (
+                                      <option key={st} value={st}>
+                                        {st}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 2. DEDICATED COURIER CONTROL SECTION */}
+            {activeSection === "courier" && (
+              <div className="space-y-5">
+                {/* Courier Summary Cards */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+                  <div className={`p-4 rounded-2xl border ${ui.cardBg}`}>
+                    <p className={`text-xs ${ui.textMuted}`}>Ready to Pack</p>
+                    <p className={`text-xl font-bold mt-1 ${ui.textPrimary}`}>
+                      {
+                        orders.filter(
+                          (o) =>
+                            o.status === "Confirmed" || o.status === "Packed"
+                        ).length
+                      }
+                    </p>
+                  </div>
+                  <div className={`p-4 rounded-2xl border ${ui.cardBg}`}>
+                    <p className={`text-xs ${ui.textMuted}`}>
+                      In Transit (Shipped)
+                    </p>
+                    <p className={`text-xl font-bold mt-1 text-sky-400`}>
+                      {orders.filter((o) => o.status === "Shipped").length}
+                    </p>
+                  </div>
+                  <div className={`p-4 rounded-2xl border ${ui.cardBg}`}>
+                    <p className={`text-xs ${ui.textMuted}`}>Delivered</p>
+                    <p className={`text-xl font-bold mt-1 text-emerald-400`}>
+                      {stats.deliveredCount}
+                    </p>
+                  </div>
+                  <div className={`p-4 rounded-2xl border ${ui.cardBg}`}>
+                    <p className={`text-xs ${ui.textMuted}`}>
+                      Returned / Cancelled
+                    </p>
+                    <p className={`text-xl font-bold mt-1 text-rose-400`}>
+                      {
+                        orders.filter(
+                          (o) =>
+                            o.status === "Returned" || o.status === "Cancelled"
+                        ).length
+                      }
+                    </p>
                   </div>
                 </div>
 
-                {loadingData && orders.length === 0 ? (
-                  <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
-                    Loading orders...
-                  </p>
-                ) : filteredOrders.length === 0 ? (
-                  <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
-                    কোনো অর্ডার পাওয়া যায়নি।
-                  </p>
-                ) : (
-                  <div className="space-y-4">
-                    {filteredOrders.map((order) => {
-                      const pay = extractPaymentInfo(order.address);
-                      const wallet = isWalletMethod(pay.method);
-                      const isStockDeducted = deductedOrderIds.includes(
-                        order._id
-                      );
-                      const cDraft = courierDrafts[order._id] || {
-                        courierName: order.courierName || "Pathao / Steadfast",
-                        trackingCode: order.courierTrackingCode || "",
-                      };
+                <div
+                  className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
+                >
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                      <h2
+                        className={`text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                      >
+                        <Truck className="w-5 h-5" />
+                        Courier Dispatch &amp; Consignment Control (
+                        {courierOrders.length})
+                      </h2>
+                      <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                        এখান থেকেই কুরিয়ার পার্টনার নির্বাচন, কনসাইনমেন্ট আইডি বসানো, পার্সেল স্ট্যাটাস আপডেট এবং প্যাকিং স্লিপ প্রিন্ট করুন।
+                      </p>
+                    </div>
 
-                      return (
-                        <div
-                          key={order._id}
-                          className={`border rounded-2xl p-4 space-y-3.5 ${ui.subCardBg}`}
-                        >
-                          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                            <div className="space-y-1.5 min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadgeStyle(
-                                    order.status || "Pending",
-                                    isDay
-                                  )}`}
-                                >
-                                  {order.status || "Pending"}
-                                </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div
+                        className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
+                      >
+                        <Search className={`w-4 h-4 mr-2 ${ui.textMuted}`} />
+                        <input
+                          type="text"
+                          placeholder="Tracking ID, Phone, Name..."
+                          value={courierSearch}
+                          onChange={(e) => setCourierSearch(e.target.value)}
+                          className={`bg-transparent text-xs outline-none w-44 ${ui.textPrimary}`}
+                        />
+                      </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleTogglePaymentVerified(order)
-                                  }
-                                  title="Toggle Paid / COD Due badge"
-                                  className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border cursor-pointer ${
-                                    order.paymentVerified
-                                      ? isDay
-                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                        : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
-                                      : wallet
-                                      ? isDay
-                                        ? "bg-amber-50 text-amber-700 border-amber-200"
-                                        : "bg-amber-950/70 text-amber-300 border-amber-800/60"
-                                      : ui.secondaryBtn
-                                  }`}
-                                >
-                                  <CreditCard className="w-3 h-3" />
-                                  {pay.method}
-                                  {pay.trxId ? ` • TrxID: ${pay.trxId}` : ""} •{" "}
-                                  {order.paymentVerified ? "Paid" : "COD Due"}
-                                </button>
+                      <select
+                        value={courierPartnerFilter}
+                        onChange={(e) =>
+                          setCourierPartnerFilter(e.target.value)
+                        }
+                        className={`border rounded-xl px-3 py-1.5 text-xs font-semibold outline-none cursor-pointer ${ui.mutedInputBg}`}
+                      >
+                        <option value="All">All Couriers</option>
+                        <option value="Unassigned">Unassigned Only</option>
+                        {COURIER_PARTNERS.map((cp) => (
+                          <option key={cp} value={cp}>
+                            {cp}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
 
-                                {isStockDeducted && (
+                  {courierOrders.length === 0 ? (
+                    <p className={`text-sm py-8 text-center ${ui.textMuted}`}>
+                      কোনো কুরিয়ার পার্সেল রেকর্ড পাওয়া যায়নি।
+                    </p>
+                  ) : (
+                    <div className="space-y-3.5">
+                      {courierOrders.map((ord) => {
+                        const pay = extractPaymentInfo(ord.address);
+                        const cDraft = courierDrafts[ord._id] || {
+                          courierName:
+                            ord.courierName ||
+                            deliverySettings.defaultCourier ||
+                            "Steadfast Courier",
+                          trackingCode: ord.courierTrackingCode || "",
+                        };
+                        const trackLink = getCourierTrackingUrl(
+                          cDraft.courierName,
+                          cDraft.trackingCode
+                        );
+
+                        return (
+                          <div
+                            key={ord._id}
+                            className={`border rounded-2xl p-4 space-y-3 ${ui.subCardBg}`}
+                          >
+                            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <span
-                                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                                      isDay
-                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                        : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
-                                    }`}
+                                    className={`font-mono text-xs font-bold ${ui.textSecondary}`}
                                   >
-                                    Stock Deducted
+                                    #{ord._id.slice(-6)}
                                   </span>
-                                )}
-
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleCopyText(
-                                      order._id,
-                                      order._id,
-                                      "Order ID কপি করা হয়েছে"
-                                    )
-                                  }
-                                  className={`inline-flex items-center gap-1 text-[11px] font-mono border px-2 py-0.5 rounded-md cursor-pointer ${ui.secondaryBtn}`}
-                                  title="Copy Order ID"
+                                  <span
+                                    className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadgeStyle(
+                                      ord.status || "Pending",
+                                      isDay
+                                    )}`}
+                                  >
+                                    {ord.status || "Pending"}
+                                  </span>
+                                  <span
+                                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
+                                  >
+                                    COD Collectable: ৳
+                                    {pay.codDue !== null
+                                      ? pay.codDue.toLocaleString()
+                                      : Number(
+                                          ord.totalAmount
+                                        ).toLocaleString()}
+                                  </span>
+                                </div>
+                                <p
+                                  className={`text-sm font-bold ${ui.textPrimary}`}
                                 >
-                                  <span>ID: {order._id}</span>
-                                  {copiedId === order._id ? (
-                                    <Check className="w-3 h-3 text-emerald-500" />
-                                  ) : (
-                                    <Copy className="w-3 h-3" />
-                                  )}
-                                </button>
+                                  {ord.customerName} •{" "}
+                                  <span className="font-mono">{ord.phone}</span>
+                                </p>
+                                <p className={`text-xs ${ui.textMuted}`}>
+                                  {pay.cleanStreet}
+                                </p>
                               </div>
 
-                              <p
-                                className={`font-bold text-sm sm:text-base ${ui.textPrimary}`}
-                              >
-                                {order.customerName} —{" "}
-                                <span
-                                  className={`font-mono ${ui.textSecondary}`}
-                                >
-                                  {order.phone}
-                                </span>
-                              </p>
-
-                              <p
-                                className={`text-xs sm:text-sm break-words ${ui.textMuted}`}
-                              >
-                                {order.address}
-                              </p>
-
-                              <p
-                                className={`text-xs sm:text-sm ${ui.textSecondary}`}
-                              >
-                                <span
-                                  className={`font-semibold ${ui.textMuted}`}
-                                >
-                                  Items:
-                                </span>{" "}
-                                {order.items
-                                  ?.map((i) => {
-                                    const meta = [i.size, i.color]
-                                      .filter(Boolean)
-                                      .join(", ");
-                                    return `${i.name}${
-                                      meta ? ` (${meta})` : ""
-                                    } ×${i.quantity}`;
-                                  })
-                                  .join(", ")}
-                              </p>
-
-                              <p
-                                className={`text-sm font-bold ${ui.textPrimary}`}
-                              >
-                                Total: ৳
-                                {Number(order.totalAmount).toLocaleString()}
-                                {order.createdAt ? (
-                                  <span
-                                    className={`text-xs font-normal ml-2 ${ui.textMuted}`}
-                                  >
-                                    • {formatDateTimeBD(order.createdAt)}
-                                  </span>
-                                ) : null}
-                              </p>
-                            </div>
-
-                            <div className="flex flex-wrap sm:flex-nowrap items-end gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => setPackingSlipOrder(order)}
-                                className={`inline-flex items-center gap-1 border px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                Packing Slip
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => setSelectedOrder(order)}
-                                className={`inline-flex items-center gap-1 border px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                                Details
-                              </button>
-
-                              {adminRole === "admin" && (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
                                 <button
                                   type="button"
-                                  disabled={deletingOrderId === order._id}
-                                  onClick={() => handleDeleteOrder(order._id)}
-                                  title="Delete order"
-                                  className={`inline-flex items-center gap-1 border px-2.5 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 cursor-pointer ${
-                                    isDay
-                                      ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
-                                      : "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/60"
-                                  }`}
+                                  onClick={() => setPackingSlipOrder(ord)}
+                                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  {deletingOrderId === order._id
-                                    ? "..."
-                                    : "Delete"}
+                                  <Printer className="w-3.5 h-3.5" />
+                                  Slip
                                 </button>
-                              )}
 
-                              <div>
-                                <label
-                                  className={`block text-[11px] font-medium mb-1 ${ui.textMuted}`}
-                                >
-                                  Update Status
-                                </label>
+                                {trackLink && (
+                                  <a
+                                    href={trackLink}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold ${ui.secondaryBtn}`}
+                                  >
+                                    Track Parcel
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+
+                            <div
+                              className={`pt-3 border-t grid grid-cols-1 sm:grid-cols-12 gap-2 items-center ${ui.divider}`}
+                            >
+                              <div className="sm:col-span-3">
                                 <select
-                                  disabled={updatingOrderId === order._id}
-                                  value={order.status || "Pending"}
+                                  value={cDraft.courierName}
                                   onChange={(e) =>
-                                    handleStatusChange(order._id, e.target.value)
+                                    setCourierDrafts((prev) => ({
+                                      ...prev,
+                                      [ord._id]: {
+                                        ...cDraft,
+                                        courierName: e.target.value,
+                                      },
+                                    }))
                                   }
-                                  className={`border rounded-xl px-3 py-2 text-sm font-medium outline-none disabled:opacity-50 cursor-pointer ${ui.inputBg}`}
+                                  className={`w-full border rounded-xl px-2.5 py-2 text-xs font-semibold outline-none cursor-pointer ${ui.inputBg}`}
                                 >
-                                  {ORDER_STATUSES.map((st) => (
-                                    <option key={st} value={st}>
-                                      {st}
+                                  {COURIER_PARTNERS.map((cp) => (
+                                    <option key={cp} value={cp}>
+                                      {cp}
                                     </option>
                                   ))}
                                 </select>
                               </div>
-                            </div>
-                          </div>
 
-                          {/* Courier Dispatch / Tracking Bar */}
-                          <div
-                            className={`pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${ui.divider}`}
-                          >
-                            <div className="flex items-center gap-1.5 text-xs font-semibold">
-                              <Truck
-                                className={`w-3.5 h-3.5 ${ui.textMuted}`}
-                              />
-                              <span className={ui.textMuted}>
-                                Courier Dispatch:
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 sm:max-w-xl">
-                              <input
-                                type="text"
-                                placeholder="Courier (e.g. Steadfast, Pathao)"
-                                value={cDraft.courierName}
-                                onChange={(e) =>
-                                  setCourierDrafts((prev) => ({
-                                    ...prev,
-                                    [order._id]: {
-                                      ...cDraft,
-                                      courierName: e.target.value,
-                                    },
-                                  }))
-                                }
-                                className={`border rounded-xl px-2.5 py-1.5 text-xs outline-none flex-1 ${ui.inputBg}`}
-                              />
-                              <input
-                                type="text"
-                                placeholder="Tracking / Consignment ID"
-                                value={cDraft.trackingCode}
-                                onChange={(e) =>
-                                  setCourierDrafts((prev) => ({
-                                    ...prev,
-                                    [order._id]: {
-                                      ...cDraft,
-                                      trackingCode: e.target.value,
-                                    },
-                                  }))
-                                }
-                                className={`border rounded-xl px-2.5 py-1.5 text-xs font-mono outline-none flex-1 ${ui.inputBg}`}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => handleSaveCourierTracking(order)}
-                                className={`px-3 py-1.5 rounded-xl text-xs cursor-pointer shrink-0 ${ui.primaryBtn}`}
-                              >
-                                Sync Tracking
-                              </button>
+                              <div className="sm:col-span-4">
+                                <input
+                                  type="text"
+                                  placeholder="Consignment / Tracking Code"
+                                  value={cDraft.trackingCode}
+                                  onChange={(e) =>
+                                    setCourierDrafts((prev) => ({
+                                      ...prev,
+                                      [ord._id]: {
+                                        ...cDraft,
+                                        trackingCode: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className={`w-full border rounded-xl px-3 py-2 text-xs font-mono outline-none ${ui.inputBg}`}
+                                />
+                              </div>
+
+                              <div className="sm:col-span-3">
+                                <select
+                                  value={ord.status || "Pending"}
+                                  onChange={(e) =>
+                                    handleSaveCourierTracking(
+                                      ord,
+                                      e.target.value
+                                    )
+                                  }
+                                  className={`w-full border rounded-xl px-2.5 py-2 text-xs font-semibold outline-none cursor-pointer ${ui.inputBg}`}
+                                >
+                                  {ORDER_STATUSES.map((st) => (
+                                    <option key={st} value={st}>
+                                      Status: {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div className="sm:col-span-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveCourierTracking(ord)}
+                                  className={`w-full py-2 px-3 rounded-xl text-xs cursor-pointer ${ui.primaryBtn}`}
+                                >
+                                  Dispatch
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -4740,7 +5591,7 @@ export default function AdminPage() {
               </div>
             )}
 
-            {/* LOGGED-IN USERS SECTION */}
+            {/* 3. LOGGED-IN USERS SECTION (CLICK USER TO SEE FULL ACTIVITY) */}
             {activeSection === "users" && (
               <div
                 className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
@@ -4754,7 +5605,7 @@ export default function AdminPage() {
                       {filteredLoggedInUsers.length})
                     </h2>
                     <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                      স্টোরফ্রন্টে লগইন বা রেজিস্টার করা ইউজারদের প্রোফাইল ও তথ্য
+                      যেকোনো ইউজারের উপর ক্লিক করলে তার লগইন, অর্ডার, রিভিউ ও সব অ্যাক্টিভিটি একসাথে দেখা যাবে।
                     </p>
                   </div>
 
@@ -4809,11 +5660,22 @@ export default function AdminPage() {
                       </thead>
                       <tbody className={`divide-y ${ui.divider}`}>
                         {filteredLoggedInUsers.map((user) => (
-                          <tr key={user.id} className={ui.hoverRow}>
+                          <tr
+                            key={user.id}
+                            onClick={() => setSelectedUserActivity(user)}
+                            className={`cursor-pointer ${ui.hoverRow}`}
+                          >
                             <td
                               className={`py-3 px-3 font-semibold ${ui.textPrimary}`}
                             >
-                              {user.name}
+                              <div className="flex items-center gap-1.5">
+                                <span>{user.name}</span>
+                                <span
+                                  className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${ui.secondaryBtn}`}
+                                >
+                                  Activity
+                                </span>
+                              </div>
                             </td>
                             <td className={`py-3 px-3 ${ui.textSecondary}`}>
                               {user.email}
@@ -4837,8 +5699,19 @@ export default function AdminPage() {
                             >
                               {formatDateTimeBD(user.lastActiveAt)}
                             </td>
-                            <td className="py-3 px-3 text-right">
+                            <td
+                              onClick={(e) => e.stopPropagation()}
+                              className="py-3 px-3 text-right"
+                            >
                               <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedUserActivity(user)}
+                                  title="View all user activity"
+                                  className={`p-1.5 rounded-lg cursor-pointer ${ui.navIdle}`}
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -4880,113 +5753,235 @@ export default function AdminPage() {
               </div>
             )}
 
-            {/* NEWSLETTER SUBSCRIBERS SECTION */}
+            {/* 4. NEWSLETTER SUBSCRIBERS SECTION + COMPANY EMAIL COMPOSER */}
             {activeSection === "subscribers" && (
-              <div
-                className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
-              >
-                <div
-                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4 ${ui.divider}`}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Direct Company Email Composer */}
+                <form
+                  onSubmit={handleSendCompanyMailToSubscribers}
+                  className={`lg:col-span-5 p-5 sm:p-6 rounded-2xl border space-y-3.5 h-fit ${ui.cardBg}`}
                 >
                   <div>
-                    <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                      Newsletter Subscribers ({filteredSubscribers.length})
+                    <p
+                      className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+                    >
+                      Company Mail Dispatch
+                    </p>
+                    <h2
+                      className={`text-base sm:text-lg font-bold flex items-center gap-2 mt-0.5 ${ui.textPrimary}`}
+                    >
+                      <Send className="w-4 h-4" />
+                      Send Email to Subscribers
                     </h2>
-                    <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                      স্টোরফ্রন্ট ফুটার সাবস্ক্রিপশন ফর্ম থেকে সংগৃহীত ইমেইল লিস্ট
+                    <p className={`text-xs mt-1 ${ui.textMuted}`}>
+                      From:{" "}
+                      <strong className={ui.textSecondary}>
+                        {deliverySettings.supportEmail || SUPPORT_EMAIL}
+                      </strong>
                     </p>
                   </div>
 
-                  {filteredSubscribers.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCopyText(
-                          filteredSubscribers.map((s) => s.email).join(", "),
-                          "all-subscribers",
-                          "সব সাবস্ক্রাইবার ইমেইল কপি করা হয়েছে"
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 text-xs px-4 py-2.5 rounded-xl cursor-pointer self-start sm:self-auto ${ui.primaryBtn}`}
+                  <div
+                    className={`p-3 rounded-xl border space-y-2 text-xs ${ui.subCardBg}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className={ui.textSecondary}>
+                        Recipients:{" "}
+                        <strong>
+                          {mailRecipients.length > 0
+                            ? `${mailRecipients.length} Selected`
+                            : `All (${filteredSubscribers.length})`}
+                        </strong>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMailRecipients(
+                              filteredSubscribers.map((s) => s.email)
+                            )
+                          }
+                          className="underline font-semibold cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        {mailRecipients.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setMailRecipients([])}
+                            className="underline text-rose-400 font-semibold cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <input
+                    type="text"
+                    required
+                    placeholder="Email Subject (e.g. MAVÉRON Weekend Flash Offer!)"
+                    value={mailSubject}
+                    onChange={(e) => setMailSubject(e.target.value)}
+                    className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                  />
+
+                  <textarea
+                    required
+                    rows={5}
+                    placeholder="Write your promotional or update message for subscribers..."
+                    value={mailBody}
+                    onChange={(e) => setMailBody(e.target.value)}
+                    className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={sendingMail || filteredSubscribers.length === 0}
+                    className={`w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm disabled:opacity-50 cursor-pointer ${ui.primaryBtn}`}
+                  >
+                    <Send className="w-4 h-4" />
+                    {sendingMail
+                      ? "Sending Mail..."
+                      : `Send from ${deliverySettings.supportEmail || SUPPORT_EMAIL}`}
+                  </button>
+                </form>
+
+                {/* Subscribers List */}
+                <div
+                  className={`lg:col-span-7 p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
+                >
+                  <div
+                    className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4 ${ui.divider}`}
+                  >
+                    <div>
+                      <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
+                        Newsletter Subscribers ({filteredSubscribers.length})
+                      </h2>
+                      <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                        টিক দিয়ে নির্দিষ্ট সাবস্ক্রাইবার বেছে নিন অথবা সরাসরি মেইল আইকনে ক্লিক করুন।
+                      </p>
+                    </div>
+
+                    {filteredSubscribers.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText(
+                            filteredSubscribers.map((s) => s.email).join(", "),
+                            "all-subscribers",
+                            "সব সাবস্ক্রাইবার ইমেইল কপি করা হয়েছে"
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 text-xs px-4 py-2 rounded-xl cursor-pointer self-start sm:self-auto ${ui.secondaryBtn} border`}
+                      >
+                        {copiedId === "all-subscribers" ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        Copy All
+                      </button>
+                    )}
+                  </div>
+
+                  {loadingData && subscribers.length === 0 ? (
+                    <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
+                      Loading subscribers...
+                    </p>
+                  ) : filteredSubscribers.length === 0 ? (
+                    <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
+                      এখনো কোনো নিউজলেটার সাবস্ক্রাইবার পাওয়া যায়নি।
+                    </p>
+                  ) : (
+                    <div
+                      className={`divide-y border rounded-2xl overflow-hidden ${ui.divider}`}
                     >
-                      {copiedId === "all-subscribers" ? (
-                        <Check className="w-3.5 h-3.5" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      Copy All Emails
-                    </button>
+                      {filteredSubscribers.map((sub) => {
+                        const isChecked = mailRecipients.includes(sub.email);
+                        return (
+                          <div
+                            key={sub._id}
+                            className={`flex items-center justify-between gap-3 px-4 py-3 ${ui.subCardBg} ${ui.hoverRow}`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() =>
+                                  handleToggleMailRecipient(sub.email)
+                                }
+                                className="w-4 h-4 cursor-pointer shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p
+                                  className={`text-sm font-semibold truncate ${ui.textPrimary}`}
+                                >
+                                  {sub.email}
+                                </p>
+                                <p className={`text-[11px] ${ui.textMuted}`}>
+                                  {sub.createdAt
+                                    ? `Subscribed: ${formatDateTimeBD(
+                                        sub.createdAt
+                                      )}`
+                                    : "Newsletter Subscriber"}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMailRecipients([sub.email]);
+                                  showToast(`${sub.email} সিলেক্ট করা হয়েছে`);
+                                }}
+                                title="Compose mail to this subscriber"
+                                className={`p-2 rounded-xl cursor-pointer ${ui.navIdle}`}
+                              >
+                                <Mail className="w-4 h-4" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyText(
+                                    sub.email,
+                                    sub._id,
+                                    "ইমেইল কপি করা হয়েছে"
+                                  )
+                                }
+                                title="Copy email"
+                                className={`p-2 rounded-xl cursor-pointer ${ui.navIdle}`}
+                              >
+                                {copiedId === sub._id ? (
+                                  <Check className="w-4 h-4 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-4 h-4" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={deletingSubscriberId === sub._id}
+                                onClick={() => handleDeleteSubscriber(sub._id)}
+                                title="Delete subscriber"
+                                className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
+                                  isDay
+                                    ? "text-rose-700 hover:bg-rose-50"
+                                    : "text-rose-400 hover:bg-rose-950/50"
+                                }`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
-
-                {loadingData && subscribers.length === 0 ? (
-                  <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
-                    Loading subscribers...
-                  </p>
-                ) : filteredSubscribers.length === 0 ? (
-                  <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
-                    এখনো কোনো নিউজলেটার সাবস্ক্রাইবার পাওয়া যায়নি।
-                  </p>
-                ) : (
-                  <div
-                    className={`divide-y border rounded-2xl overflow-hidden ${ui.divider}`}
-                  >
-                    {filteredSubscribers.map((sub) => (
-                      <div
-                        key={sub._id}
-                        className={`flex items-center justify-between gap-3 px-4 py-3 ${ui.subCardBg} ${ui.hoverRow}`}
-                      >
-                        <div className="min-w-0">
-                          <p
-                            className={`text-sm font-semibold truncate ${ui.textPrimary}`}
-                          >
-                            {sub.email}
-                          </p>
-                          <p className={`text-[11px] ${ui.textMuted}`}>
-                            {sub.createdAt
-                              ? `Subscribed: ${formatDateTimeBD(sub.createdAt)}`
-                              : "Newsletter Subscriber"}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleCopyText(
-                                sub.email,
-                                sub._id,
-                                "ইমেইল কপি করা হয়েছে"
-                              )
-                            }
-                            title="Copy email"
-                            className={`p-2 rounded-xl cursor-pointer ${ui.navIdle}`}
-                          >
-                            {copiedId === sub._id ? (
-                              <Check className="w-4 h-4 text-emerald-500" />
-                            ) : (
-                              <Copy className="w-4 h-4" />
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={deletingSubscriberId === sub._id}
-                            onClick={() => handleDeleteSubscriber(sub._id)}
-                            title="Delete subscriber"
-                            className={`p-2 rounded-xl disabled:opacity-50 cursor-pointer ${
-                              isDay
-                                ? "text-rose-700 hover:bg-rose-50"
-                                : "text-rose-400 hover:bg-rose-950/50"
-                            }`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
 
@@ -5116,7 +6111,255 @@ export default function AdminPage() {
               </div>
             )}
 
-            {/* ADMIN PANEL ACTIVITY TIMELINE (LOGIN, CHECKOUT, ORDER, REVIEW TIME) */}
+            {/* 6. STAFFS ACTIVITY & ACCESS CONTROL SECTION */}
+            {activeSection === "staffs" && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  {/* Add Staff Form */}
+                  <form
+                    onSubmit={handleAddStaffAccount}
+                    className={`lg:col-span-4 p-5 rounded-2xl border space-y-3 h-fit ${ui.cardBg}`}
+                  >
+                    <h2
+                      className={`text-base sm:text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                    >
+                      <UserCog className="w-4 h-4" />
+                      Add Staff Member
+                    </h2>
+                    <p className={`text-xs ${ui.textMuted}`}>
+                      স্টাফ যোগ করে ডান পাশ থেকে তাদের সেকশন পারমিশন কন্ট্রোল করুন।
+                    </p>
+
+                    <input
+                      type="text"
+                      required
+                      placeholder="Staff Full Name *"
+                      value={newStaffName}
+                      onChange={(e) => setNewStaffName(e.target.value)}
+                      className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                    />
+                    <input
+                      type="email"
+                      required
+                      placeholder="Staff Email *"
+                      value={newStaffEmail}
+                      onChange={(e) => setNewStaffEmail(e.target.value)}
+                      className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Designation (e.g. Order Manager)"
+                      value={newStaffRoleTitle}
+                      onChange={(e) => setNewStaffRoleTitle(e.target.value)}
+                      className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                    />
+                    <button
+                      type="submit"
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-sm cursor-pointer ${ui.primaryBtn}`}
+                    >
+                      <Plus className="w-4 h-4" />
+                      Create Staff Profile
+                    </button>
+                  </form>
+
+                  {/* Staff Access Permission Matrix */}
+                  <div
+                    className={`lg:col-span-8 p-5 rounded-2xl border space-y-4 ${ui.cardBg}`}
+                  >
+                    <div>
+                      <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
+                        Staff Role &amp; Section Access Control (
+                        {staffAccounts.length})
+                      </h2>
+                      <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                        কোন স্টাফ কোন কোন সেকশনে কাজ করতে পারবে তা এখান থেকেই টগল করে নিয়ন্ত্রণ করুন।
+                      </p>
+                    </div>
+
+                    <div className="space-y-3">
+                      {staffAccounts.map((st) => (
+                        <div
+                          key={st.id}
+                          className={`border rounded-2xl p-4 space-y-3 ${ui.subCardBg}`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <p
+                                  className={`text-sm font-bold ${ui.textPrimary}`}
+                                >
+                                  {st.name}
+                                </p>
+                                <span
+                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                                    st.active
+                                      ? isDay
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
+                                      : isDay
+                                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                                      : "bg-rose-950/70 text-rose-300 border-rose-800/60"
+                                  }`}
+                                >
+                                  {st.active ? "Active" : "Suspended"}
+                                </span>
+                              </div>
+                              <p className={`text-xs ${ui.textMuted}`}>
+                                {st.email} • {st.roleTitle}
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleStaffActive(st.id)}
+                              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer self-start sm:self-auto ${ui.secondaryBtn}`}
+                            >
+                              {st.active ? "Suspend Access" : "Activate Staff"}
+                            </button>
+                          </div>
+
+                          <div
+                            className={`pt-2.5 border-t grid grid-cols-2 sm:grid-cols-4 gap-2 ${ui.divider}`}
+                          >
+                            {STAFF_PERMISSION_LABELS.map((perm) => {
+                              const allowed = Boolean(
+                                st.permissions[perm.key]
+                              );
+                              return (
+                                <label
+                                  key={perm.key}
+                                  className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs cursor-pointer ${
+                                    allowed ? ui.cardBg : "opacity-65"
+                                  } ${ui.divider}`}
+                                >
+                                  <span className="truncate font-medium">
+                                    {perm.label}
+                                  </span>
+                                  <input
+                                    type="checkbox"
+                                    checked={allowed}
+                                    onChange={() =>
+                                      handleToggleStaffPermission(
+                                        st.id,
+                                        perm.key
+                                      )
+                                    }
+                                    className="w-3.5 h-3.5 cursor-pointer shrink-0"
+                                  />
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Detailed Staff Actions Log with Exact Timestamp */}
+                <div
+                  className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
+                >
+                  <div
+                    className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4 ${ui.divider}`}
+                  >
+                    <div>
+                      <h2
+                        className={`text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                      >
+                        <Clock className="w-5 h-5" />
+                        Staffs Detailed Action Logs ({staffOnlyLogs.length})
+                      </h2>
+                      <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                        স্টাফ ও অ্যাডমিন কখন কোন অর্ডার, কুরিয়ার, প্রোডাক্ট বা সেটিংস পরিবর্তন করেছেন তার বিস্তারিত সময়সহ তালিকা।
+                      </p>
+                    </div>
+
+                    <select
+                      value={staffActivityFilter}
+                      onChange={(e) => setStaffActivityFilter(e.target.value)}
+                      className={`border rounded-xl px-3 py-2 text-xs font-semibold outline-none cursor-pointer ${ui.mutedInputBg}`}
+                    >
+                      <option value="All">All Staff &amp; Admin</option>
+                      <option value="Store Owner">Store Owner</option>
+                      <option value="Order/Inventory Staff">
+                        Order/Inventory Staff
+                      </option>
+                      {staffAccounts.map((st) => (
+                        <option key={st.id} value={st.name}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {staffOnlyLogs.length === 0 ? (
+                    <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
+                      এখনো কোনো স্টাফ অ্যাক্টিভিটি রেকর্ড নেই।
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                        <thead>
+                          <tr
+                            className={`border-b ${ui.divider} ${ui.textMuted}`}
+                          >
+                            <th className="py-2.5 px-3 font-semibold">
+                              Staff / Actor
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold">Role</th>
+                            <th className="py-2.5 px-3 font-semibold">
+                              Module
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold">
+                              Action Details
+                            </th>
+                            <th className="py-2.5 px-3 font-semibold text-right">
+                              Date &amp; Time
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className={`divide-y ${ui.divider}`}>
+                          {staffOnlyLogs.map((log) => (
+                            <tr key={log.id} className={ui.hoverRow}>
+                              <td
+                                className={`py-3 px-3 font-bold whitespace-nowrap ${ui.textPrimary}`}
+                              >
+                                {log.actor}
+                              </td>
+                              <td className="py-3 px-3">
+                                <span
+                                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
+                                >
+                                  {log.role || "staff"}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3">
+                                <span
+                                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${ui.mutedInputBg}`}
+                                >
+                                  {log.type}
+                                </span>
+                              </td>
+                              <td className={`py-3 px-3 ${ui.textSecondary}`}>
+                                {log.detail}
+                              </td>
+                              <td
+                                className={`py-3 px-3 font-mono text-xs text-right whitespace-nowrap ${ui.textMuted}`}
+                              >
+                                {formatDateTimeBD(log.timestamp)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ADMIN PANEL ACTIVITY TIMELINE */}
             {activeSection === "activity" && (
               <div
                 className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
@@ -5132,7 +6375,7 @@ export default function AdminPage() {
                       Activity Timeline ({filteredActivityLogs.length})
                     </h2>
                     <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                      Login Time, Checkout Time, Order Time, Review Time এবং Admin Audit Log
+                      Login Time, Checkout Time, Order Time, Courier, Mail, Review Time এবং Audit Log
                     </p>
                   </div>
 
@@ -5142,6 +6385,8 @@ export default function AdminPage() {
                       "Login",
                       "Checkout",
                       "Order",
+                      "Courier",
+                      "Mail",
                       "Review",
                       "Audit",
                     ].map((tag) => (
@@ -5209,15 +6454,204 @@ export default function AdminPage() {
               </div>
             )}
 
-            {/* SETTINGS SECTION */}
+            {/* 5. EXPANDED SETTINGS SECTION */}
             {activeSection === "settings" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <form
-                  onSubmit={handleSaveDeliverySettings}
+              <form
+                onSubmit={handleSaveDeliverySettings}
+                className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+              >
+                {/* Store & Operational Controls */}
+                <div
                   className={`p-5 sm:p-6 rounded-2xl border space-y-4 h-fit ${ui.cardBg}`}
                 >
                   <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                    Mymensingh Delivery, Wallet &amp; Flash Sale Settings
+                    General Store, Operations &amp; Packing Slip Controls
+                  </h2>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                      >
+                        Store Brand Name
+                      </label>
+                      <input
+                        type="text"
+                        value={deliverySettings.storeName}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            storeName: e.target.value,
+                          })
+                        }
+                        className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                      >
+                        Company Support Email
+                      </label>
+                      <input
+                        type="email"
+                        value={deliverySettings.supportEmail}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            supportEmail: e.target.value,
+                          })
+                        }
+                        className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                      >
+                        Hotline / WhatsApp Number
+                      </label>
+                      <input
+                        type="text"
+                        value={deliverySettings.supportPhone}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            supportPhone: e.target.value,
+                          })
+                        }
+                        className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                      >
+                        Default Courier Partner
+                      </label>
+                      <select
+                        value={deliverySettings.defaultCourier}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            defaultCourier: e.target.value,
+                          })
+                        }
+                        className={`w-full border rounded-xl px-3 py-2 text-sm outline-none cursor-pointer ${ui.inputBg}`}
+                      >
+                        {COURIER_PARTNERS.map((cp) => (
+                          <option key={cp} value={cp}>
+                            {cp}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                    >
+                      Warehouse / Dispatch Return Address (Printed on Slip)
+                    </label>
+                    <input
+                      type="text"
+                      value={deliverySettings.warehouseAddress}
+                      onChange={(e) =>
+                        setDeliverySettings({
+                          ...deliverySettings,
+                          warehouseAddress: e.target.value,
+                        })
+                      }
+                      className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                    >
+                      Packing Slip Footer Note
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={deliverySettings.slipFooterNote}
+                      onChange={(e) =>
+                        setDeliverySettings({
+                          ...deliverySettings,
+                          slipFooterNote: e.target.value,
+                        })
+                      }
+                      className={`w-full border rounded-xl px-3.5 py-2 text-xs outline-none ${ui.inputBg}`}
+                    />
+                  </div>
+
+                  <div className="space-y-2.5 pt-1">
+                    <label
+                      className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${ui.subCardBg}`}
+                    >
+                      <span className={`text-xs font-semibold ${ui.textPrimary}`}>
+                        Enable Auto-Stock Guard (on Confirm/Deliver)
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={autoDeductStock}
+                        onChange={(e) => setAutoDeductStock(e.target.checked)}
+                        className="w-4 h-4 cursor-pointer"
+                      />
+                    </label>
+
+                    <label
+                      className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${ui.subCardBg}`}
+                    >
+                      <span className={`text-xs font-semibold ${ui.textPrimary}`}>
+                        Allow Cash on Delivery (COD) Checkout
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={deliverySettings.codEnabled}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            codEnabled: e.target.checked,
+                          })
+                        }
+                        className="w-4 h-4 cursor-pointer"
+                      />
+                    </label>
+
+                    <label
+                      className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${ui.subCardBg}`}
+                    >
+                      <span className={`text-xs font-semibold ${ui.textPrimary}`}>
+                        Storefront Maintenance Mode
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={deliverySettings.maintenanceMode}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            maintenanceMode: e.target.checked,
+                          })
+                        }
+                        className="w-4 h-4 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Delivery Charges, Payment Wallets & Flash Sale Controls */}
+                <div
+                  className={`p-5 sm:p-6 rounded-2xl border space-y-4 h-fit ${ui.cardBg}`}
+                >
+                  <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
+                    Delivery Charges, Wallets &amp; Flash Sale Rules
                   </h2>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -5265,7 +6699,7 @@ export default function AdminPage() {
                       <label
                         className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
                       >
-                        Free Delivery Threshold (৳, 0 = disabled)
+                        Free Delivery Threshold (৳, 0 = off)
                       </label>
                       <input
                         type="number"
@@ -5280,6 +6714,27 @@ export default function AdminPage() {
                       />
                     </div>
 
+                    <div>
+                      <label
+                        className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                      >
+                        Minimum Order Amount (৳)
+                      </label>
+                      <input
+                        type="number"
+                        value={deliverySettings.minOrderAmount}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            minOrderAmount: Number(e.target.value),
+                          })
+                        }
+                        className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label
                         className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
@@ -5300,25 +6755,25 @@ export default function AdminPage() {
                         className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
                       />
                     </div>
-                  </div>
 
-                  <div>
-                    <label
-                      className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
-                    >
-                      Flash Sale End Date (optional)
-                    </label>
-                    <input
-                      type="date"
-                      value={deliverySettings.flashSaleEndsAt}
-                      onChange={(e) =>
-                        setDeliverySettings({
-                          ...deliverySettings,
-                          flashSaleEndsAt: e.target.value,
-                        })
-                      }
-                      className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                    />
+                    <div>
+                      <label
+                        className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                      >
+                        Flash Sale End Date
+                      </label>
+                      <input
+                        type="date"
+                        value={deliverySettings.flashSaleEndsAt}
+                        onChange={(e) =>
+                          setDeliverySettings({
+                            ...deliverySettings,
+                            flashSaleEndsAt: e.target.value,
+                          })
+                        }
+                        className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -5382,59 +6837,12 @@ export default function AdminPage() {
 
                   <button
                     type="submit"
-                    className={`text-sm px-5 py-2.5 rounded-xl cursor-pointer ${ui.primaryBtn}`}
+                    className={`w-full text-sm px-5 py-3 rounded-xl cursor-pointer ${ui.primaryBtn}`}
                   >
-                    Save Settings
+                    Save All Store Settings
                   </button>
-                </form>
-
-                <div
-                  className={`p-5 sm:p-6 rounded-2xl border space-y-4 h-fit ${ui.cardBg}`}
-                >
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck
-                      className={`w-5 h-5 ${
-                        isDay ? "text-emerald-700" : "text-emerald-400"
-                      }`}
-                    />
-                    <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                      Auto-Stock Deduction Guard
-                    </h2>
-                  </div>
-
-                  <p
-                    className={`text-xs sm:text-sm leading-relaxed ${ui.textMuted}`}
-                  >
-                    অর্ডার{" "}
-                    <strong className={ui.textSecondary}>Confirmed</strong> বা{" "}
-                    <strong className={ui.textSecondary}>Delivered</strong>{" "}
-                    করলে সংশ্লিষ্ট প্রোডাক্টের স্টক স্বয়ংক্রিয়ভাবে কমানো হবে এবং
-                    একই অর্ডারের জন্য যেন দ্বিতীয়বার স্টক না কাটে সেটির গার্ড
-                    সক্রিয় থাকবে।
-                  </p>
-
-                  <label
-                    className={`flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer ${ui.subCardBg}`}
-                  >
-                    <span className={`text-sm font-semibold ${ui.textPrimary}`}>
-                      Enable Auto-Stock Guard
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={autoDeductStock}
-                      onChange={(e) => setAutoDeductStock(e.target.checked)}
-                      className="w-4 h-4 cursor-pointer"
-                    />
-                  </label>
-
-                  <p className={`text-xs ${ui.textMuted}`}>
-                    Protected orders count:{" "}
-                    <strong className={ui.textSecondary}>
-                      {deductedOrderIds.length}
-                    </strong>
-                  </p>
                 </div>
-              </div>
+              </form>
             )}
           </main>
 
@@ -5443,260 +6851,391 @@ export default function AdminPage() {
             className={`border-t px-4 sm:px-6 py-4 text-xs flex flex-col sm:flex-row items-center justify-between gap-2 ${ui.footerBg}`}
           >
             <p>
-              © 2026 {BRAND_NAME} Admin Dashboard • {BRAND_TAGLINE}.
+              © 2026 {deliverySettings.storeName || BRAND_NAME} Admin Dashboard •{" "}
+              {BRAND_TAGLINE}.
             </p>
-            <p>Support: {SUPPORT_EMAIL}</p>
+            <p>Support: {deliverySettings.supportEmail || SUPPORT_EMAIL}</p>
           </footer>
         </div>
       </div>
 
-      {/* Printable Packing Slip Modal */}
-      {packingSlipOrder && (
+      {/* 7. PROFESSIONAL INVOICE / PACKING SLIP MODAL */}
+      {packingSlipOrder && (() => {
+        const pay = extractPaymentInfo(packingSlipOrder.address);
+        const subtotal = (packingSlipOrder.items || []).reduce(
+          (acc, item) => acc + item.price * item.quantity,
+          0
+        );
+        const deliveryFee = Math.max(0, packingSlipOrder.totalAmount - subtotal);
+        const codCollectable =
+          pay.codDue !== null
+            ? pay.codDue
+            : packingSlipOrder.paymentVerified
+            ? 0
+            : Math.max(0, packingSlipOrder.totalAmount - pay.advancePaid);
+
+        return (
+          <div
+            onClick={() => setPackingSlipOrder(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 overflow-y-auto"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white text-slate-900 rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl border border-slate-200 space-y-5 my-auto"
+            >
+              {/* Top Brand & Invoice Header */}
+              <div className="flex items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={LOGO_SRC}
+                    alt={BRAND_NAME}
+                    className="w-11 h-11 rounded-xl object-contain border border-slate-200 p-1"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display =
+                        "none";
+                    }}
+                  />
+                  <div>
+                    <h2 className="text-xl font-black tracking-widest text-slate-900">
+                      {deliverySettings.storeName || BRAND_NAME}
+                    </h2>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
+                      {BRAND_TAGLINE}
+                    </p>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      {deliverySettings.warehouseAddress} • Hotline:{" "}
+                      {deliverySettings.supportPhone}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right space-y-1">
+                  <div className="flex items-center justify-end gap-2">
+                    <span className="bg-slate-900 text-white text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded">
+                      PACKING SLIP / INVOICE
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPackingSlipOrder(null)}
+                      className="p-1 rounded-full hover:bg-slate-100 text-slate-500 cursor-pointer print:hidden"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <p className="font-mono text-xs font-bold text-slate-800">
+                    INV-{packingSlipOrder._id.slice(-8).toUpperCase()}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Date: {formatDateTimeBD(packingSlipOrder.createdAt)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Customer & Payment/Courier Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Deliver To (Recipient)
+                  </p>
+                  <p className="text-base font-bold text-slate-900">
+                    {packingSlipOrder.customerName}
+                  </p>
+                  <p className="text-xs font-mono font-bold text-slate-700">
+                    Phone: {packingSlipOrder.phone}
+                  </p>
+                  <p className="text-xs text-slate-700 leading-relaxed pt-1">
+                    {pay.cleanStreet}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Dispatch &amp; Payment Info
+                  </p>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Order Status:</span>
+                    <span className="font-bold text-slate-900">
+                      {packingSlipOrder.status || "Pending"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Payment Method:</span>
+                    <span className="font-bold text-slate-900">
+                      {pay.method}
+                    </span>
+                  </div>
+                  {pay.trxId && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">TrxID:</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {pay.trxId}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Courier:</span>
+                    <span className="font-bold text-slate-900">
+                      {packingSlipOrder.courierName ||
+                        deliverySettings.defaultCourier}{" "}
+                      {packingSlipOrder.courierTrackingCode
+                        ? `(${packingSlipOrder.courierTrackingCode})`
+                        : ""}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Line Items Table */}
+              <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-900 text-white">
+                      <th className="py-2.5 px-3.5 font-semibold">Item</th>
+                      <th className="py-2.5 px-3 font-semibold">Variant</th>
+                      <th className="py-2.5 px-3 font-semibold text-center">
+                        Qty
+                      </th>
+                      <th className="py-2.5 px-3 font-semibold text-right">
+                        Price
+                      </th>
+                      <th className="py-2.5 px-3.5 font-semibold text-right">
+                        Amount
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 text-slate-800">
+                    {(packingSlipOrder.items || []).map((item, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2.5 px-3.5 font-semibold">
+                          {item.name}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600">
+                          {[item.size, item.color].filter(Boolean).join(" • ") ||
+                            "Standard"}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold">
+                          {item.quantity}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          ৳{item.price.toLocaleString()}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-right font-bold">
+                          ৳{(item.price * item.quantity).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Summary & COD Box */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-1">
+                <div className="text-[11px] text-slate-500 max-w-sm space-y-1">
+                  <p>{deliverySettings.slipFooterNote}</p>
+                  <p className="font-mono text-slate-600">
+                    Email: {deliverySettings.supportEmail || SUPPORT_EMAIL}
+                  </p>
+                </div>
+
+                <div className="w-full sm:w-64 bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1.5 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Subtotal</span>
+                    <span className="font-semibold">
+                      ৳{subtotal.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-600">
+                    <span>Delivery Charge</span>
+                    <span className="font-semibold">
+                      ৳{deliveryFee.toLocaleString()}
+                    </span>
+                  </div>
+                  {pay.advancePaid > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Advance Paid</span>
+                      <span className="font-bold">
+                        -৳{pay.advancePaid.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-slate-900 font-bold text-sm border-t border-slate-300 pt-1.5">
+                    <span>Grand Total</span>
+                    <span>
+                      ৳{Number(packingSlipOrder.totalAmount).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex justify-between bg-slate-900 text-white rounded-xl px-3 py-2 font-black text-sm mt-1">
+                    <span>COD TO COLLECT</span>
+                    <span>৳{codCollectable.toLocaleString()}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 print:hidden">
+                <button
+                  type="button"
+                  onClick={() => handleCopyOrderSummary(packingSlipOrder)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Slip Text
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Print Packing Slip
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Selected User Full Activity Modal */}
+      {selectedUserActivity && selectedUserActivityDetails && (
         <div
-          onClick={() => setPackingSlipOrder(null)}
+          onClick={() => setSelectedUserActivity(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`rounded-3xl max-w-lg w-full p-6 shadow-xl border space-y-4 my-auto ${ui.cardBg}`}
+            className={`border rounded-3xl max-w-2xl w-full p-6 shadow-xl space-y-5 my-auto max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
           >
             <div
-              className={`flex items-center justify-between border-b pb-3 ${ui.divider}`}
-            >
-              <div>
-                <p
-                  className={`text-[10px] font-bold uppercase tracking-widest ${ui.textMuted}`}
-                >
-                  {BRAND_NAME} • PACKING SLIP
-                </p>
-                <h3
-                  className={`text-base font-bold font-mono ${ui.textPrimary}`}
-                >
-                  Order #{packingSlipOrder._id}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPackingSlipOrder(null)}
-                className={`p-1.5 rounded-full cursor-pointer ${ui.navIdle}`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div
-              className={`p-4 rounded-2xl border space-y-1.5 text-xs sm:text-sm ${ui.subCardBg}`}
-            >
-              <p>
-                <strong className={ui.textMuted}>Recipient:</strong>{" "}
-                <span className={`font-bold ${ui.textPrimary}`}>
-                  {packingSlipOrder.customerName}
-                </span>
-              </p>
-              <p>
-                <strong className={ui.textMuted}>Phone:</strong>{" "}
-                <span className={`font-mono ${ui.textSecondary}`}>
-                  {packingSlipOrder.phone}
-                </span>
-              </p>
-              <p>
-                <strong className={ui.textMuted}>Delivery Address:</strong>{" "}
-                <span className={ui.textSecondary}>
-                  {packingSlipOrder.address}
-                </span>
-              </p>
-              <p>
-                <strong className={ui.textMuted}>Status:</strong>{" "}
-                <span className={`font-bold ${ui.textPrimary}`}>
-                  {packingSlipOrder.status || "Pending"}
-                </span>
-              </p>
-            </div>
-
-            <div
-              className={`border rounded-2xl divide-y px-3.5 ${ui.subCardBg} ${ui.divider}`}
-            >
-              {packingSlipOrder.items?.map((item, idx) => (
-                <div
-                  key={`${item.name}-${idx}`}
-                  className="py-2.5 flex items-center justify-between text-xs sm:text-sm"
-                >
-                  <div>
-                    <p className={`font-semibold ${ui.textPrimary}`}>
-                      {item.name}
-                    </p>
-                    <p className={`text-xs ${ui.textMuted}`}>
-                      {item.size ? `Size: ${item.size} • ` : ""}
-                      {item.color ? `Color: ${item.color} • ` : ""}
-                      Qty: <strong>{item.quantity}</strong>
-                    </p>
-                  </div>
-                  <p className={`font-bold ${ui.textPrimary}`}>
-                    ৳{(item.price * item.quantity).toLocaleString()}
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between pt-2">
-              <span className={`text-sm font-bold ${ui.textPrimary}`}>
-                Collectable Total: ৳
-                {Number(packingSlipOrder.totalAmount).toLocaleString()}
-              </span>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className={`inline-flex items-center gap-1.5 text-xs px-4 py-2.5 rounded-xl cursor-pointer ${ui.primaryBtn}`}
-              >
-                <Printer className="w-3.5 h-3.5" />
-                Print Slip
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Customer Full Order History Modal */}
-      {selectedCustomer && (
-        <div
-          onClick={() => setSelectedCustomerPhone(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`rounded-3xl max-w-2xl w-full p-6 shadow-xl border space-y-4 my-auto max-h-[88vh] overflow-y-auto ${ui.cardBg}`}
-          >
-            <div
-              className={`flex items-start justify-between border-b pb-3.5 gap-3 ${ui.divider}`}
+              className={`flex items-start justify-between gap-3 border-b pb-4 ${ui.divider}`}
             >
               <div>
                 <p
                   className={`text-[11px] font-semibold uppercase tracking-wider ${ui.textMuted}`}
                 >
-                  Customer Order History
+                  User Activity Inspector
                 </p>
-                <h3 className={`text-lg font-bold ${ui.textPrimary}`}>
-                  {selectedCustomer.name} •{" "}
-                  <span className={`font-mono text-base ${ui.textMuted}`}>
-                    {selectedCustomer.phone}
-                  </span>
+                <h3 className={`text-lg font-bold mt-0.5 ${ui.textPrimary}`}>
+                  {selectedUserActivity.name} ({selectedUserActivity.email})
                 </h3>
                 <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                  {selectedCustomer.address}
+                  Provider: {selectedUserActivity.provider.toUpperCase()} • Last
+                  Login: {formatDateTimeBD(selectedUserActivity.lastActiveAt)}
                 </p>
               </div>
+
               <button
                 type="button"
-                onClick={() => setSelectedCustomerPhone(null)}
-                className={`p-1.5 rounded-full cursor-pointer shrink-0 ${ui.navIdle}`}
+                onClick={() => setSelectedUserActivity(null)}
+                className={`p-1.5 rounded-xl cursor-pointer ${ui.navIdle}`}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div
-              className={`grid grid-cols-2 border rounded-2xl p-3.5 text-xs sm:text-sm ${ui.subCardBg}`}
-            >
-              <div>
-                <span className={`block text-xs ${ui.textMuted}`}>
-                  Total Orders
-                </span>
-                <span className={`font-bold text-base ${ui.textPrimary}`}>
-                  {selectedCustomer.orderCount}
-                </span>
+            {/* User Summary Strip */}
+            <div className="grid grid-cols-3 gap-3">
+              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
+                <p className={`text-[11px] ${ui.textMuted}`}>Total Orders</p>
+                <p className={`text-lg font-bold ${ui.textPrimary}`}>
+                  {selectedUserActivityDetails.matchedOrders.length}
+                </p>
               </div>
-              <div className="text-right">
-                <span className={`block text-xs ${ui.textMuted}`}>
-                  Total Spent
-                </span>
-                <span
-                  className={`font-bold text-base ${
-                    isDay ? "text-emerald-700" : "text-emerald-400"
-                  }`}
-                >
-                  ৳{selectedCustomer.totalSpent.toLocaleString()}
-                </span>
+              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
+                <p className={`text-[11px] ${ui.textMuted}`}>Total Spent</p>
+                <p className={`text-lg font-bold text-emerald-400`}>
+                  ৳{selectedUserActivityDetails.totalSpent.toLocaleString()}
+                </p>
+              </div>
+              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
+                <p className={`text-[11px] ${ui.textMuted}`}>Reviews Posted</p>
+                <p className={`text-lg font-bold ${ui.textPrimary}`}>
+                  {selectedUserActivityDetails.matchedReviews.length}
+                </p>
               </div>
             </div>
 
-            <div className="space-y-3">
-              {selectedCustomer.orders.map((ord, idx) => {
-                const pay = extractPaymentInfo(ord.address);
-                return (
-                  <div
-                    key={ord._id || idx}
-                    className={`border rounded-2xl p-4 space-y-2.5 ${ui.subCardBg}`}
-                  >
+            {/* Orders by this user */}
+            <div className="space-y-2">
+              <h4 className={`text-xs font-bold uppercase ${ui.textMuted}`}>
+                Orders History ({selectedUserActivityDetails.matchedOrders.length})
+              </h4>
+              {selectedUserActivityDetails.matchedOrders.length === 0 ? (
+                <p className={`text-xs py-2 ${ui.textMuted}`}>
+                  এই ইউজারের নামে কোনো অর্ডার পাওয়া যায়নি।
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {selectedUserActivityDetails.matchedOrders.map((o) => (
                     <div
-                      className={`flex flex-wrap items-center justify-between gap-2 border-b pb-2 ${ui.divider}`}
+                      key={o._id}
+                      className={`p-3 rounded-xl border flex items-center justify-between text-xs ${ui.subCardBg}`}
                     >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`text-xs font-mono font-bold ${ui.textSecondary}`}
-                        >
-                          #{ord._id}
+                      <div>
+                        <span className={`font-mono font-bold ${ui.textPrimary}`}>
+                          #{o._id.slice(-6)}
+                        </span>{" "}
+                        <span className={ui.textMuted}>
+                          • {formatDateTimeBD(o.createdAt)}
                         </span>
+                        <p className={ui.textSecondary}>
+                          {o.items
+                            ?.map((i) => `${i.name} ×${i.quantity}`)
+                            .join(", ")}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className={`font-bold ${ui.textPrimary}`}>
+                          ৳{Number(o.totalAmount).toLocaleString()}
+                        </p>
                         <span
                           className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${getStatusBadgeStyle(
-                            ord.status || "Pending",
+                            o.status || "Pending",
                             isDay
                           )}`}
                         >
-                          {ord.status || "Pending"}
-                        </span>
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                            isDay
-                              ? "bg-amber-50 text-amber-700 border-amber-200"
-                              : "bg-amber-950/70 text-amber-300 border-amber-800/60"
-                          }`}
-                        >
-                          {pay.method}
-                          {pay.trxId ? ` • TrxID: ${pay.trxId}` : ""}
+                          {o.status || "Pending"}
                         </span>
                       </div>
-
-                      <span className={`text-sm font-bold ${ui.textPrimary}`}>
-                        ৳{Number(ord.totalAmount).toLocaleString()}
-                      </span>
                     </div>
-
-                    <div className={`divide-y ${ui.divider}`}>
-                      {ord.items?.map((line, lIdx) => (
-                        <div
-                          key={`${line.name}-${lIdx}`}
-                          className="py-2 flex items-center justify-between gap-3 text-xs sm:text-sm"
-                        >
-                          <div className="min-w-0">
-                            <p
-                              className={`font-semibold truncate ${ui.textPrimary}`}
-                            >
-                              {line.name}
-                            </p>
-                            <p className={`text-xs ${ui.textMuted}`}>
-                              {line.size ? `Size: ${line.size} • ` : ""}
-                              {line.color ? `Color: ${line.color} • ` : ""}
-                              Qty: {line.quantity} × ৳{line.price}
-                            </p>
-                          </div>
-                          <p
-                            className={`font-bold shrink-0 ${ui.textPrimary}`}
-                          >
-                            ৳{(line.price * line.quantity).toLocaleString()}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className={`flex justify-end pt-2 border-t ${ui.divider}`}>
+            {/* Activity Events by this user */}
+            <div className="space-y-2">
+              <h4 className={`text-xs font-bold uppercase ${ui.textMuted}`}>
+                Login &amp; Session Events
+              </h4>
+              {selectedUserActivityDetails.matchedTimeline.length === 0 ? (
+                <p className={`text-xs py-2 ${ui.textMuted}`}>
+                  অতিরিক্ত লগইন ইভেন্ট নেই।
+                </p>
+              ) : (
+                <div className={`divide-y border rounded-2xl ${ui.divider}`}>
+                  {selectedUserActivityDetails.matchedTimeline.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className={`p-2.5 flex items-center justify-between gap-2 text-xs ${ui.subCardBg}`}
+                    >
+                      <div>
+                        <span className="font-bold">[{ev.type}]</span>{" "}
+                        <span className={ui.textSecondary}>{ev.detail}</span>
+                      </div>
+                      <span className={`font-mono shrink-0 ${ui.textMuted}`}>
+                        {formatDateTimeBD(ev.timestamp)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className={`flex justify-end pt-3 border-t ${ui.divider}`}>
               <button
                 type="button"
-                onClick={() => setSelectedCustomerPhone(null)}
-                className={`text-xs px-4 py-2 rounded-xl cursor-pointer ${ui.primaryBtn}`}
+                onClick={() => setSelectedUserActivity(null)}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
               >
                 Close
               </button>
@@ -5705,31 +7244,36 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* Order Details Modal */}
+      {/* Selected Order Modal */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div
+          onClick={() => setSelectedOrder(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto"
+        >
           <div
-            className={`rounded-3xl max-w-lg w-full p-6 shadow-xl border space-y-4 ${ui.cardBg}`}
+            onClick={(e) => e.stopPropagation()}
+            className={`border rounded-3xl max-w-lg w-full p-6 shadow-xl space-y-4 my-auto ${ui.cardBg}`}
           >
             <div
-              className={`flex items-center justify-between border-b pb-3 ${ui.divider}`}
+              className={`flex items-start justify-between gap-3 border-b pb-3 ${ui.divider}`}
             >
               <div>
                 <p
-                  className={`text-[11px] font-semibold uppercase tracking-wider ${ui.textMuted}`}
+                  className={`text-[11px] font-mono uppercase ${ui.textMuted}`}
                 >
-                  Order Details
+                  Order #{selectedOrder._id}
                 </p>
-                <h3
-                  className={`text-base font-bold font-mono ${ui.textPrimary}`}
-                >
-                  #{selectedOrder._id}
+                <h3 className={`text-lg font-bold ${ui.textPrimary}`}>
+                  {selectedOrder.customerName}
                 </h3>
+                <p className={`text-xs font-mono ${ui.textMuted}`}>
+                  {selectedOrder.phone}
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedOrder(null)}
-                className={`p-1.5 rounded-full cursor-pointer ${ui.navIdle}`}
+                className={`p-1.5 rounded-xl cursor-pointer ${ui.navIdle}`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5739,103 +7283,74 @@ export default function AdminPage() {
               const pay = extractPaymentInfo(selectedOrder.address);
               return (
                 <div
-                  className={`space-y-2 text-xs sm:text-sm border rounded-2xl p-4 ${ui.subCardBg}`}
+                  className={`p-3.5 rounded-2xl border flex items-center justify-between gap-2 ${ui.subCardBg}`}
                 >
-                  <p>
-                    <span className={`font-semibold ${ui.textMuted}`}>
-                      Customer:
-                    </span>{" "}
-                    <span className={`font-bold ${ui.textPrimary}`}>
-                      {selectedOrder.customerName}
-                    </span>
-                  </p>
-                  <p>
-                    <span className={`font-semibold ${ui.textMuted}`}>
-                      Phone:
-                    </span>{" "}
-                    <span className={`font-mono ${ui.textSecondary}`}>
-                      {selectedOrder.phone}
-                    </span>
-                  </p>
-                  <p>
-                    <span className={`font-semibold ${ui.textMuted}`}>
-                      Payment:
-                    </span>{" "}
-                    <span className={`font-bold ${ui.textSecondary}`}>
-                      {pay.method}
-                    </span>
-                    {pay.trxId && (
-                      <span
-                        className={`ml-2 font-mono text-xs px-2 py-0.5 rounded-md border ${
-                          isDay
-                            ? "bg-amber-50 text-amber-700 border-amber-200"
-                            : "bg-amber-950/70 text-amber-300 border-amber-800/60"
-                        }`}
-                      >
-                        TrxID: {pay.trxId}
-                      </span>
-                    )}
-                  </p>
-                  <p>
-                    <span className={`font-semibold ${ui.textMuted}`}>
-                      Address:
-                    </span>{" "}
-                    <span className={ui.textSecondary}>
-                      {selectedOrder.address}
-                    </span>
-                  </p>
-                  {selectedOrder.courierTrackingCode && (
-                    <p>
-                      <span className={`font-semibold ${ui.textMuted}`}>
-                        Courier Tracking:
-                      </span>{" "}
-                      <span
-                        className={`font-mono font-bold ${ui.textPrimary}`}
-                      >
-                        {selectedOrder.courierName || "Courier"} —{" "}
-                        {selectedOrder.courierTrackingCode}
-                      </span>
+                  <div>
+                    <p
+                      className={`text-[10px] font-semibold uppercase ${ui.textMuted}`}
+                    >
+                      Payment Method &amp; TrxID
                     </p>
-                  )}
-                  <p>
-                    <span className={`font-semibold ${ui.textMuted}`}>
-                      Status:
-                    </span>{" "}
-                    <span className={`font-bold ${ui.textPrimary}`}>
-                      {selectedOrder.status || "Pending"}
-                    </span>
-                  </p>
+                    <p className={`text-sm font-bold ${ui.textPrimary}`}>
+                      {pay.method}
+                      {pay.trxId ? ` • TrxID: ${pay.trxId}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePaymentVerified(selectedOrder)}
+                    className={`text-xs font-semibold px-3 py-1.5 rounded-xl border cursor-pointer ${
+                      selectedOrder.paymentVerified
+                        ? isDay
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
+                        : ui.secondaryBtn
+                    }`}
+                  >
+                    {selectedOrder.paymentVerified
+                      ? "Verified / Paid ✓"
+                      : "Mark Verified"}
+                  </button>
                 </div>
               );
             })()}
 
-            <div className="space-y-2">
-              <p
-                className={`text-xs font-semibold uppercase tracking-wider ${ui.textMuted}`}
-              >
-                Ordered Items
+            <div className="text-xs sm:text-sm space-y-1">
+              <p className={`font-semibold ${ui.textMuted}`}>
+                Delivery Address:
               </p>
-              <div
-                className={`border rounded-2xl divide-y px-3.5 ${ui.subCardBg} ${ui.divider}`}
-              >
+              <p className={`break-words ${ui.textSecondary}`}>
+                {selectedOrder.address}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <p className={`text-xs font-semibold ${ui.textMuted}`}>
+                Ordered Items:
+              </p>
+              <div className={`divide-y border rounded-2xl ${ui.divider}`}>
                 {selectedOrder.items?.map((item, idx) => (
                   <div
-                    key={`${item.name}-${idx}`}
-                    className="py-2.5 flex items-center justify-between text-xs sm:text-sm"
+                    key={idx}
+                    className="p-3 flex items-center justify-between gap-3 text-xs sm:text-sm"
                   >
-                    <div>
-                      <p className={`font-semibold ${ui.textPrimary}`}>
+                    <div className="min-w-0">
+                      <p className={`font-semibold truncate ${ui.textPrimary}`}>
                         {item.name}
                       </p>
                       <p className={`text-xs ${ui.textMuted}`}>
-                        {item.size ? `Size: ${item.size} • ` : ""}
-                        {item.color ? `Color: ${item.color} • ` : ""}Qty:{" "}
-                        {item.quantity} × ৳{item.price}
+                        {[
+                          item.size ? `Size: ${item.size}` : null,
+                          item.color ? `Color: ${item.color}` : null,
+                          `Qty: ${item.quantity}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ")}
                       </p>
                     </div>
-                    <p className={`font-bold ${ui.textPrimary}`}>
-                      ৳{item.price * item.quantity}
-                    </p>
+                    <span className={`font-bold shrink-0 ${ui.textPrimary}`}>
+                      ৳{(item.price * item.quantity).toLocaleString()}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -5844,21 +7359,165 @@ export default function AdminPage() {
             <div
               className={`flex items-center justify-between pt-2 border-t ${ui.divider}`}
             >
-              <span className={`text-sm font-bold ${ui.textPrimary}`}>
-                Total: ৳{Number(selectedOrder.totalAmount).toLocaleString()}
+              <span className={`text-sm font-semibold ${ui.textMuted}`}>
+                Total Amount
               </span>
+              <span className={`text-lg font-bold ${ui.textPrimary}`}>
+                ৳{Number(selectedOrder.totalAmount).toLocaleString()}
+              </span>
+            </div>
 
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const ord = selectedOrder;
+                  setSelectedOrder(null);
+                  setPackingSlipOrder(ord);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Packing Slip
+              </button>
               <button
                 type="button"
                 onClick={() => handleCopyOrderSummary(selectedOrder)}
-                className={`inline-flex items-center gap-1.5 text-xs px-4 py-2.5 rounded-xl cursor-pointer ${ui.primaryBtn}`}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
               >
-                {copiedId === `sum-${selectedOrder._id}` ? (
-                  <Check className="w-3.5 h-3.5" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
+                <Copy className="w-3.5 h-3.5" />
                 Copy Summary
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                className={`px-4 py-2 rounded-xl text-xs cursor-pointer ${ui.primaryBtn}`}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selected Customer History Modal */}
+      {selectedCustomer && (
+        <div
+          onClick={() => setSelectedCustomerPhone(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`border rounded-3xl max-w-xl w-full p-6 shadow-xl space-y-4 my-auto max-h-[88vh] overflow-y-auto ${ui.cardBg}`}
+          >
+            <div
+              className={`flex items-start justify-between gap-3 border-b pb-3 ${ui.divider}`}
+            >
+              <div>
+                <p
+                  className={`text-[11px] font-semibold uppercase tracking-wider ${ui.textMuted}`}
+                >
+                  Customer Order History
+                </p>
+                <h3 className={`text-lg font-bold ${ui.textPrimary}`}>
+                  {selectedCustomer.name}
+                </h3>
+                <p className={`text-xs font-mono ${ui.textMuted}`}>
+                  {selectedCustomer.phone}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCustomerPhone(null)}
+                className={`p-1.5 rounded-xl cursor-pointer ${ui.navIdle}`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-xs space-y-1">
+              <p className={`font-semibold ${ui.textMuted}`}>
+                Primary Address:
+              </p>
+              <p className={`break-words ${ui.textSecondary}`}>
+                {selectedCustomer.address}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
+                <p className={`text-[11px] ${ui.textMuted}`}>Total Orders</p>
+                <p className={`text-base font-bold ${ui.textPrimary}`}>
+                  {selectedCustomer.orderCount}
+                </p>
+              </div>
+              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
+                <p className={`text-[11px] ${ui.textMuted}`}>Total Spent</p>
+                <p
+                  className={`text-base font-bold ${
+                    isDay ? "text-emerald-700" : "text-emerald-400"
+                  }`}
+                >
+                  ৳{selectedCustomer.totalSpent.toLocaleString()}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <p className={`text-xs font-semibold ${ui.textMuted}`}>
+                Orders &amp; Items ({selectedCustomer.orders.length})
+              </p>
+              {selectedCustomer.orders.map((ord) => (
+                <div
+                  key={ord._id}
+                  className={`border rounded-2xl p-3.5 space-y-2 text-xs ${ui.subCardBg}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`font-mono font-semibold ${ui.textMuted}`}>
+                      #{ord._id.slice(-6)}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${getStatusBadgeStyle(
+                        ord.status || "Pending",
+                        isDay
+                      )}`}
+                    >
+                      {ord.status || "Pending"}
+                    </span>
+                  </div>
+                  <p className={ui.textSecondary}>
+                    {ord.items
+                      ?.map((i) => {
+                        const meta = [i.size, i.color]
+                          .filter(Boolean)
+                          .join(", ");
+                        return `${i.name}${
+                          meta ? ` (${meta})` : ""
+                        } ×${i.quantity}`;
+                      })
+                      .join(", ")}
+                  </p>
+                  <div className="flex items-center justify-between pt-1 font-bold">
+                    <span className={ui.textMuted}>
+                      {ord.createdAt
+                        ? formatDateTimeBD(ord.createdAt)
+                        : "Order"}
+                    </span>
+                    <span className={ui.textPrimary}>
+                      ৳{Number(ord.totalAmount).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setSelectedCustomerPhone(null)}
+                className={`px-4 py-2 rounded-xl text-xs cursor-pointer ${ui.primaryBtn}`}
+              >
+                Close
               </button>
             </div>
           </div>
@@ -5867,10 +7526,14 @@ export default function AdminPage() {
 
       {/* Edit Product Modal */}
       {editingProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+        <div
+          onClick={() => setEditingProduct(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto"
+        >
           <form
+            onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveProductEdit}
-            className={`rounded-3xl max-w-lg w-full p-6 shadow-xl border space-y-3 my-auto max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
+            className={`border rounded-3xl max-w-lg w-full p-6 shadow-xl space-y-3.5 my-auto max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
           >
             <div
               className={`flex items-center justify-between border-b pb-3 ${ui.divider}`}
@@ -5881,7 +7544,7 @@ export default function AdminPage() {
               <button
                 type="button"
                 onClick={() => setEditingProduct(null)}
-                className={`p-1.5 rounded-full cursor-pointer ${ui.navIdle}`}
+                className={`p-1.5 rounded-xl cursor-pointer ${ui.navIdle}`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -5889,20 +7552,33 @@ export default function AdminPage() {
 
             <input
               type="text"
-              required
-              placeholder="Product Name *"
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
+              placeholder="Product Name *"
               className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+              required
             />
 
             <div className="space-y-1">
               <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                Category
+                Category *
               </label>
               <select
                 value={editSubCategory}
-                onChange={(e) => setEditSubCategory(e.target.value)}
+                onChange={(e) => {
+                  const nextSub = e.target.value;
+                  setEditSubCategory(nextSub);
+                  const nextMain = deriveMainCategory(nextSub);
+                  if (
+                    nextMain === "fashion" &&
+                    isGarmentOrFootwearWithSizes(nextSub) &&
+                    !editSizesText.trim()
+                  ) {
+                    setEditSizesText(
+                      getDefaultSizesForSubCategory(nextSub).join(", ")
+                    );
+                  }
+                }}
                 className={`w-full border rounded-xl px-3 py-2 text-sm font-medium outline-none cursor-pointer ${ui.inputBg}`}
               >
                 {STORE_SUBCATEGORIES.map((catLabel) => (
@@ -5913,62 +7589,99 @@ export default function AdminPage() {
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <input
-                type="number"
-                required
-                placeholder="Price (BDT) *"
-                value={editPrice}
-                onChange={(e) => setEditPrice(e.target.value)}
-                className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-              />
-              <input
-                type="number"
-                placeholder="Old Price (optional)"
-                value={editOldPrice}
-                onChange={(e) => setEditOldPrice(e.target.value)}
-                className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-              />
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                >
+                  Price (৳) *
+                </label>
+                <input
+                  type="number"
+                  value={editPrice}
+                  onChange={(e) => setEditPrice(e.target.value)}
+                  className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
+                  required
+                />
+              </div>
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                >
+                  Old Price (৳)
+                </label>
+                <input
+                  type="number"
+                  value={editOldPrice}
+                  onChange={(e) => setEditOldPrice(e.target.value)}
+                  className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
+                />
+              </div>
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                >
+                  Stock
+                </label>
+                <input
+                  type="number"
+                  value={editStock}
+                  onChange={(e) => setEditStock(e.target.value)}
+                  className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
+                />
+              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${ui.textMuted}`}>
+                Badge
+              </label>
               <input
                 type="text"
-                placeholder="Badge"
                 value={editBadge}
                 onChange={(e) => setEditBadge(e.target.value)}
-                className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-              />
-              <input
-                type="number"
-                placeholder="Stock"
-                value={editStock}
-                onChange={(e) => setEditStock(e.target.value)}
-                className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
+                placeholder="e.g. Best Seller, Hot Deal"
+                className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
               />
             </div>
 
             {editCategory === "fashion" &&
             isGarmentOrFootwearWithSizes(editSubCategory) ? (
-              <input
-                type="text"
-                placeholder={
-                  isFootwearSubCategory(editSubCategory)
-                    ? "Shoe Sizes (e.g. 40, 41, 42, 43)"
-                    : "Sizes (e.g. M, L, XL)"
-                }
-                value={editSizesText}
-                onChange={(e) => setEditSizesText(e.target.value)}
-                className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-              />
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                >
+                  {isFootwearSubCategory(editSubCategory)
+                    ? "Shoe Sizes (comma separated)"
+                    : "Sizes (comma separated)"}
+                </label>
+                <input
+                  type="text"
+                  value={editSizesText}
+                  onChange={(e) => setEditSizesText(e.target.value)}
+                  placeholder={
+                    isFootwearSubCategory(editSubCategory)
+                      ? "e.g. 40, 41, 42, 43"
+                      : "e.g. M, L, XL"
+                  }
+                  className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                />
+              </div>
             ) : editCategory === "gadget" ? (
-              <input
-                type="text"
-                placeholder="Specs"
-                value={editSpecs}
-                onChange={(e) => setEditSpecs(e.target.value)}
-                className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-              />
+              <div>
+                <label
+                  className={`block text-xs font-medium mb-1 ${ui.textMuted}`}
+                >
+                  Specs
+                </label>
+                <input
+                  type="text"
+                  value={editSpecs}
+                  onChange={(e) => setEditSpecs(e.target.value)}
+                  placeholder="e.g. 36H Battery • ENC"
+                  className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                />
+              </div>
             ) : null}
 
             <div
@@ -5978,13 +7691,13 @@ export default function AdminPage() {
                 className={`flex items-center gap-1.5 text-xs font-semibold ${ui.textSecondary}`}
               >
                 <Palette className={`w-3.5 h-3.5 ${ui.textMuted}`} />
-                Colors (comma separated)
+                Available Colors (comma separated)
               </label>
               <input
                 type="text"
-                placeholder="e.g. Black, Silver, Midnight Blue"
                 value={editColorsText}
                 onChange={(e) => setEditColorsText(e.target.value)}
+                placeholder="e.g. Black, White, Silver"
                 className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
               />
               <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -6005,19 +7718,23 @@ export default function AdminPage() {
               </div>
             </div>
 
-            <input
-              type="text"
-              placeholder="Per-Variant Stock (e.g. M:5, L:8, 42:4)"
-              value={editVariantStockText}
-              onChange={(e) => setEditVariantStockText(e.target.value)}
-              className={`w-full border rounded-xl px-3.5 py-2 text-xs outline-none ${ui.inputBg}`}
-            />
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${ui.textMuted}`}>
+                Per-Variant Stock (e.g. M:5, L:8, 42:4)
+              </label>
+              <input
+                type="text"
+                value={editVariantStockText}
+                onChange={(e) => setEditVariantStockText(e.target.value)}
+                className={`w-full border rounded-xl px-3.5 py-2 text-xs outline-none ${ui.inputBg}`}
+              />
+            </div>
 
             <div
               className={`border rounded-xl p-2.5 space-y-2 ${ui.subCardBg}`}
             >
               <label className="flex items-center justify-between text-xs font-semibold cursor-pointer">
-                <span className={ui.textSecondary}>Flash Sale Active</span>
+                <span className={ui.textSecondary}>Flash Sale Enabled</span>
                 <input
                   type="checkbox"
                   checked={editFlashSaleEnabled}
@@ -6048,7 +7765,7 @@ export default function AdminPage() {
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
-                  placeholder="Add another Image URL..."
+                  placeholder="Add Image URL..."
                   value={editImageUrlInput}
                   onChange={(e) => setEditImageUrlInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -6082,10 +7799,12 @@ export default function AdminPage() {
                 type="button"
                 disabled={processingImage}
                 onClick={() => editFileInputRef.current?.click()}
-                className={`w-full inline-flex items-center justify-center gap-1.5 border border-dashed py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                className={`w-full inline-flex items-center justify-center gap-1.5 border border-dashed py-2 px-3 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 ${ui.secondaryBtn}`}
               >
                 <Upload className="w-3.5 h-3.5" />
-                {processingImage ? "Processing Photos..." : "Add More Photos"}
+                {processingImage
+                  ? "Processing Photos..."
+                  : "Upload More Photos"}
               </button>
 
               {editImagesList.length > 0 && (
@@ -6109,7 +7828,9 @@ export default function AdminPage() {
                         {idx > 0 && (
                           <button
                             type="button"
-                            onClick={() => handleMakePrimaryImage(idx, "edit")}
+                            onClick={() =>
+                              handleMakePrimaryImage(idx, "edit")
+                            }
                             title="Set as Main Image"
                             className="bg-slate-900/85 text-slate-100 text-[9px] font-semibold px-1.5 py-0.5 rounded-md cursor-pointer"
                           >
@@ -6131,26 +7852,30 @@ export default function AdminPage() {
               )}
             </div>
 
-            <textarea
-              placeholder="Description (optional)"
-              value={editDescription}
-              onChange={(e) => setEditDescription(e.target.value)}
-              className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-              rows={2}
-            />
+            <div>
+              <label className={`block text-xs font-medium mb-1 ${ui.textMuted}`}>
+                Description
+              </label>
+              <textarea
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+                rows={3}
+              />
+            </div>
 
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setEditingProduct(null)}
-                className={`flex-1 border py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingEdit || processingImage}
-                className={`flex-1 py-2.5 rounded-xl text-sm disabled:opacity-50 cursor-pointer ${ui.primaryBtn}`}
+                className={`px-5 py-2 rounded-xl text-xs disabled:opacity-50 cursor-pointer ${ui.primaryBtn}`}
               >
                 {savingEdit ? "Saving..." : "Save Changes"}
               </button>

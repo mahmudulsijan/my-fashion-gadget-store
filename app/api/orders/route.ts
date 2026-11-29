@@ -412,8 +412,11 @@ export async function POST(req: NextRequest) {
       advancePaidAmount,
       codDueAmount,
       paymentType,
+      paymentVerified: advancePaidAmount === 0,
       advancePaymentStatus:
         advancePaidAmount > 0 ? "pending_verification" : "verified",
+      courierName: "",
+      courierTrackingCode: "",
       totalAmount: verifiedTotalAmount,
       status: "Pending",
       checkoutAt,
@@ -437,6 +440,15 @@ export async function POST(req: NextRequest) {
     }
 
     const order = await Order.create(orderPayload);
+
+    await Promise.all(
+      sanitizedItems.map((item) =>
+        Product.findByIdAndUpdate(item.productId, {
+          $inc: { stock: -item.quantity },
+        }).catch(() => null)
+      )
+    );
+
     return NextResponse.json(
       {
         success: true,

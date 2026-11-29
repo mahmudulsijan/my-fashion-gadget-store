@@ -89,6 +89,37 @@ export default function LoginPage() {
     }
   }, []);
 
+  useEffect(() => {
+    let activeEmail = "";
+    try {
+      const rawUser = localStorage.getItem("maveron_user");
+      if (rawUser) {
+        const parsed = JSON.parse(rawUser) as { email?: string };
+        activeEmail = String(parsed?.email || "").trim().toLowerCase();
+      }
+    } catch {
+      // ignore
+    }
+
+    if (!activeEmail) return;
+
+    const pingLastActive = () => {
+      fetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: activeEmail,
+          touchOnly: true,
+          lastActiveAt: new Date().toISOString(),
+        }),
+      }).catch(() => {});
+    };
+
+    pingLastActive();
+    const interval = window.setInterval(pingLastActive, 2 * 60 * 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+
   const toggleLanguage = () => {
     const next: Lang = lang === "en" ? "bn" : "en";
     setLang(next);
@@ -185,6 +216,7 @@ export default function LoginPage() {
           data?.user?.district || "Mymensingh"
         ).trim();
         const resolvedAddress = String(data?.user?.address || "").trim();
+        const nowIso = new Date().toISOString();
 
         const userPayload = {
           name: resolvedName,
@@ -193,6 +225,7 @@ export default function LoginPage() {
           address: resolvedAddress,
           provider: "email",
           verified: true,
+          lastActiveAt: nowIso,
         };
 
         try {

@@ -7,9 +7,11 @@ import { getAdminSession, hasAdminAccess } from "@/app/lib/adminAuth";
 const ALLOWED_STATUSES = [
   "Pending",
   "Confirmed",
+  "Packed",
   "Processing",
   "Shipped",
   "Delivered",
+  "Returned",
   "Cancelled",
 ];
 
@@ -95,6 +97,22 @@ export async function PATCH(
       updates.address = body.address.trim();
     }
 
+    if (typeof body.paymentVerified === "boolean") {
+      updates.paymentVerified = body.paymentVerified;
+      updates.paymentVerifiedAt = body.paymentVerified ? nowIso : null;
+    }
+
+    if (typeof body.courierName === "string") {
+      updates.courierName = body.courierName.trim();
+    }
+
+    if (typeof body.courierTrackingCode === "string") {
+      updates.courierTrackingCode = body.courierTrackingCode.trim();
+      if (body.courierTrackingCode.trim()) {
+        updates.courierDispatchedAt = nowIso;
+      }
+    }
+
     if (Object.keys(updates).length === 0) {
       return NextResponse.json(
         { success: false, message: "No valid fields to update" },
@@ -109,7 +127,7 @@ export async function PATCH(
     const updatedOrder = await Order.findByIdAndUpdate(
       id,
       { $set: updates },
-      { new: true, runValidators: true }
+      { new: true, runValidators: true, strict: false }
     ).lean();
 
     if (!updatedOrder) {

@@ -576,10 +576,8 @@ function getDiscountPercent(price: number, oldPrice?: number): number | null {
   return Math.round(((oldPrice - price) / oldPrice) * 100);
 }
 
-function sanitizeAuthenticReviews(
-  raw: unknown,
-  fromApi = false
-): SimpleReview[] {
+// Show ONLY approved reviews on storefront (exclude pending/rejected)
+function sanitizeAuthenticReviews(raw: unknown): SimpleReview[] {
   if (!Array.isArray(raw)) return [];
   const blockedNames = new Set([
     "demo",
@@ -596,11 +594,8 @@ function sanitizeAuthenticReviews(
     )
     .filter((item) => {
       const statusVal = String(item.status || "").trim().toLowerCase();
-      if (statusVal === "rejected") return false;
       if (item.approved === false) return false;
-      if (fromApi && statusVal && statusVal !== "approved") {
-        return false;
-      }
+      if (statusVal && statusVal !== "approved") return false;
       return true;
     })
     .map((item, idx) => {
@@ -756,7 +751,7 @@ export default function HomeStore() {
   const [showWishlistOnly, setShowWishlistOnly] = useState(false);
   const [activeBottomTab, setActiveBottomTab] = useState<BottomTab>("home");
 
-  // Authentic Customer Reviews Only
+  // Authentic Customer Reviews Only (approved shown on storefront)
   const [reviews, setReviews] = useState<SimpleReview[]>([]);
   const [reviewName, setReviewName] = useState("");
   const [reviewRating, setReviewRating] = useState(5);
@@ -910,36 +905,19 @@ export default function HomeStore() {
     }
   };
 
-  const syncReviewsFromApi = async () => {
-    let localClean: SimpleReview[] = [];
-    try {
-      const savedReviews = localStorage.getItem("maveron_simple_reviews");
-      if (savedReviews) {
-        localClean = sanitizeAuthenticReviews(JSON.parse(savedReviews), false);
-      }
-    } catch {
-      localClean = [];
-    }
-
+const syncReviewsFromApi = async () => {
     try {
       const res = await fetch(`/api/reviews?t=${Date.now()}`, {
         cache: "no-store",
       });
       const data = await res.json();
       if (res.ok && data?.success && Array.isArray(data.reviews)) {
-        const apiClean = sanitizeAuthenticReviews(data.reviews, true);
-        const mergedMap = new Map<string, SimpleReview>();
-        for (const r of [...apiClean, ...localClean]) {
-          if (!mergedMap.has(r.id)) {
-            mergedMap.set(r.id, r);
-          }
-        }
-        const merged = Array.from(mergedMap.values());
-        setReviews(merged);
+        const apiClean = sanitizeAuthenticReviews(data.reviews);
+        setReviews(apiClean);
         try {
           localStorage.setItem(
             "maveron_simple_reviews",
-            JSON.stringify(merged)
+            JSON.stringify(apiClean)
           );
         } catch {
           // ignore storage quota errors
@@ -950,7 +928,14 @@ export default function HomeStore() {
       console.error("Failed to fetch reviews from API:", err);
     }
 
-    setReviews(localClean);
+    try {
+      const savedReviews = localStorage.getItem("maveron_simple_reviews");
+      if (savedReviews) {
+        setReviews(sanitizeAuthenticReviews(JSON.parse(savedReviews)));
+      }
+    } catch {
+      setReviews([]);
+    }
   };
 
   useEffect(() => {
@@ -1919,7 +1904,7 @@ export default function HomeStore() {
     }
   };
 
-  const handleAddSimpleReview = async (e: React.FormEvent) => {
+ const handleAddSimpleReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewName.trim() || !reviewText.trim()) return;
 
@@ -1930,14 +1915,11 @@ export default function HomeStore() {
       rating: reviewRating,
       comment: reviewText.trim(),
       photo: reviewPhoto || undefined,
+      status: "pending",
       createdAt: nowIso,
     };
 
-    let savedItem: SimpleReview = {
-      id: `r-${Date.now()}`,
-      ...payload,
-      status: "approved",
-    };
+    let createdId = `r-${Date.now()}`;
 
     try {
       const res = await fetch("/api/reviews", {
@@ -1947,37 +1929,17 @@ export default function HomeStore() {
       });
       const data = await res.json();
       if (res.ok && data?.success && data?.review) {
-        savedItem = {
-          id: String(data.review.id || data.review._id || savedItem.id),
-          productId: data.review.productId || payload.productId,
-          name: String(data.review.name || payload.name),
-          rating: Number(data.review.rating) || payload.rating,
-          comment: String(data.review.comment || payload.comment),
-          photo: data.review.photo || payload.photo,
-          status: String(data.review.status || "approved"),
-          createdAt: String(data.review.createdAt || nowIso),
-        };
+        createdId = String(data.review.id || data.review._id || createdId);
       }
     } catch (err) {
       console.error("Failed to post review to API:", err);
     }
 
-    const updated = sanitizeAuthenticReviews([savedItem, ...reviews], false);
-    setReviews(updated);
-    try {
-      localStorage.setItem("maveron_simple_reviews", JSON.stringify(updated));
-    } catch {
-      notify(
-        lang === "bn"
-          ? "ব্রাউজার স্টোরেজে সেভ করা যায়নি।"
-          : "Could not save review in browser storage."
-      );
-    }
-
     appendTimelineEvent("review_submitted", {
-      reviewId: savedItem.id,
-      reviewer: savedItem.name,
-      rating: savedItem.rating,
+      reviewId: createdId,
+      reviewer: payload.name,
+      rating: payload.rating,
+      status: "pending",
       createdAt: nowIso,
     });
 
@@ -1985,14 +1947,16 @@ export default function HomeStore() {
     setReviewText("");
     setReviewRating(5);
     setReviewPhoto("");
+
+    await syncReviewsFromApi();
+
     notify(
       lang === "bn"
-        ? "রিভিউ পোস্ট ও সেভ হয়েছে!"
-        : "Review posted & synced!"
+        ? "রিভিউ জমা হয়েছে! অ্যাডমিন প্যানেলে পাঠানো হয়েছে—অ্যাপ্রুভ হলে স্টোরে দেখা যাবে।"
+        : "Review submitted to admin! It will appear on the storefront once approved."
     );
   };
-
-  const toggleWishlist = (product: Product) => {
+       const toggleWishlist = (product: Product) => {
     setWishlist((prev) => {
       const exists = prev.includes(product.id);
       const next = exists
@@ -3705,7 +3669,7 @@ export default function HomeStore() {
         </div>
       </section>
 
-      {/* Real Customer Reviews Only */}
+      {/* Real Customer Reviews Only (Approved only) */}
       <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-12">
         <div
           suppressHydrationWarning
@@ -3838,8 +3802,8 @@ export default function HomeStore() {
           {reviews.length === 0 ? (
             <p className={`text-xs sm:text-sm py-4 ${t.mutedText}`}>
               {isMounted && lang === "bn"
-                ? "এখনো কোনো রিভিউ দেওয়া হয়নি। পণ্য রিসিভ করার পর প্রথম রিভিউ ও ছবি দিন।"
-                : "No reviews yet. Be the first to post a review with a photo of your received product."}
+                ? "এখনো কোনো অনুমোদিত রিভিউ নেই। পণ্য রিসিভ করার পর প্রথম রিভিউ ও ছবি দিন।"
+                : "No approved reviews yet. Be the first to post a review with a photo of your received product."}
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -4759,8 +4723,8 @@ export default function HomeStore() {
                     {reviews.length === 0 ? (
                       <p className={`text-xs ${t.mutedText}`}>
                         {lang === "bn"
-                          ? "এখনো কোনো রিভিউ পোস্ট করা হয়নি।"
-                          : "No reviews posted yet."}
+                          ? "এখনো কোনো অনুমোদিত রিভিউ নেই।"
+                          : "No approved reviews posted yet."}
                       </p>
                     ) : (
                       reviews.slice(0, 6).map((r) => (

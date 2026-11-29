@@ -10,6 +10,7 @@ interface IUser {
   address?: string;
   verified?: boolean;
   lastLoginAt?: Date;
+  lastActiveAt?: Date;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -29,6 +30,7 @@ const UserSchema = new Schema<IUser>(
     address: { type: String, trim: true },
     verified: { type: Boolean, default: true },
     lastLoginAt: { type: Date, default: Date.now },
+    lastActiveAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
@@ -42,7 +44,7 @@ export async function GET() {
   try {
     await connectDB();
     const users = await User.find({})
-      .sort({ lastLoginAt: -1, createdAt: -1 })
+      .sort({ lastActiveAt: -1, lastLoginAt: -1, createdAt: -1 })
       .lean();
 
     return NextResponse.json({
@@ -58,7 +60,7 @@ export async function GET() {
   }
 }
 
-// ইউজার লগইন বা রেজিস্টার করলে MongoDB-তে upsert/save করার জন্য
+// ইউজার লগইন বা রেজিস্টার বা অ্যাক্টিভিটি পিং করলে MongoDB-তে upsert/save করার জন্য
 export async function POST(req: NextRequest) {
   try {
     await connectDB();
@@ -74,28 +76,48 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const name =
-      String(body?.name || "").trim() || email.split("@")[0] || "Customer";
-    const provider = String(body?.provider || "email").trim();
-    const district = body?.district ? String(body.district).trim() : undefined;
-    const address = body?.address ? String(body.address).trim() : undefined;
-    const verified =
-      typeof body?.verified === "boolean" ? body.verified : true;
+    const now = new Date();
+    const activeTime = body?.lastActiveAt ? new Date(body.lastActiveAt) : now;
+    const validActiveTime = Number.isNaN(activeTime.getTime())
+      ? now
+      : activeTime;
+
+    const touchOnly = Boolean(body?.touchOnly);
 
     const updateFields: Record<string, unknown> = {
-      name,
-      provider,
-      verified,
-      lastLoginAt: new Date(),
+      lastActiveAt: validActiveTime,
     };
-    if (district !== undefined) updateFields.district = district;
-    if (address !== undefined) updateFields.address = address;
+
+    if (!touchOnly) {
+      const name =
+        String(body?.name || "").trim() || email.split("@")[0] || "Customer";
+      const provider = String(body?.provider || "email").trim();
+      const district = body?.district ? String(body.district).trim() : undefined;
+      const address = body?.address ? String(body.address).trim() : undefined;
+      const verified =
+        typeof body?.verified === "boolean" ? body.verified : true;
+
+      updateFields.name = name;
+      updateFields.provider = provider;
+      updateFields.verified = verified;
+      updateFields.lastLoginAt = now;
+
+      if (district !== undefined) updateFields.district = district;
+      if (address !== undefined) updateFields.address = address;
+    }
+
+    const fallbackName =
+      String(body?.name || "").trim() || email.split("@")[0] || "Customer";
 
     const user = await User.findOneAndUpdate(
       { email },
       {
         $set: updateFields,
-        $setOnInsert: { email },
+        $setOnInsert: {
+          email,
+          name: fallbackName,
+          lastLoginAt: now,
+        },
       },
       { upsert: true, new: true }
     ).lean();

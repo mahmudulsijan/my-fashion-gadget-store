@@ -43,10 +43,12 @@ type ApiProduct = {
 
 type ProductReview = {
   id: string;
+  productId?: string;
   name: string;
   rating: number;
   comment: string;
   photo?: string;
+  status?: string;
 };
 
 type Lang = "en" | "bn";
@@ -143,6 +145,7 @@ function resolveColorImages(
   return map;
 }
 
+// Show ONLY approved reviews (exclude pending/rejected)
 function sanitizeReviews(raw: unknown): ProductReview[] {
   if (!Array.isArray(raw)) return [];
   const blocked = new Set([
@@ -158,6 +161,12 @@ function sanitizeReviews(raw: unknown): ProductReview[] {
     .filter((entry): entry is Record<string, unknown> =>
       Boolean(entry && typeof entry === "object")
     )
+    .filter((item) => {
+      const statusVal = String(item.status || "").trim().toLowerCase();
+      if (item.approved === false) return false;
+      if (statusVal && statusVal !== "approved") return false;
+      return true;
+    })
     .map((item, idx) => {
       const name = String(item.name || "").trim();
       const comment = String(item.comment || "").trim();
@@ -168,15 +177,27 @@ function sanitizeReviews(raw: unknown): ProductReview[] {
         typeof item.photo === "string" && item.photo.trim().length > 0
           ? item.photo.trim()
           : undefined;
+      const productId =
+        typeof item.productId === "string" && item.productId.trim().length > 0
+          ? item.productId.trim()
+          : undefined;
+      const status =
+        typeof item.status === "string" && item.status.trim().length > 0
+          ? item.status.trim()
+          : "approved";
       return {
         id:
           typeof item.id === "string" && item.id.trim().length > 0
             ? item.id.trim()
+            : typeof item._id === "string" && item._id.trim().length > 0
+            ? item._id.trim()
             : `pr-${idx}-${name}`,
+        productId,
         name,
         rating,
         comment,
         photo,
+        status,
       };
     })
     .filter(
@@ -185,6 +206,31 @@ function sanitizeReviews(raw: unknown): ProductReview[] {
         r.comment.length > 0 &&
         !blocked.has(r.name.toLowerCase())
     );
+}
+
+async function uploadReviewImageToCloudinary(file: File): Promise<string> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("folder", "maveron/reviews");
+
+  const res = await fetch("/api/upload", {
+    method: "POST",
+    body: formData,
+    credentials: "include",
+  });
+
+  const data = await res.json().catch(() => ({}));
+  const uploadedUrl = String(
+    data?.url || data?.secure_url || data?.data?.url || ""
+  ).trim();
+
+  if (!res.ok || !uploadedUrl.startsWith("http")) {
+    throw new Error(
+      String(data?.message || data?.error || "Cloudinary upload failed")
+    );
+  }
+
+  return uploadedUrl;
 }
 
 function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
@@ -301,6 +347,8 @@ function ProductDetailsContent() {
   const [revRating, setRevRating] = useState(5);
   const [revComment, setRevComment] = useState("");
   const [revPhoto, setRevPhoto] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState("");
 
   const isLight = isMounted && themeMode === "light";
 
@@ -427,21 +475,61 @@ function ProductDetailsContent() {
 
   useEffect(() => {
     if (!productId) return;
-    try {
-      const saved = localStorage.getItem(`maveron_reviews_${productId}`);
-      if (saved) {
-        const clean = sanitizeReviews(JSON.parse(saved));
-        setReviews(clean);
-        localStorage.setItem(
-          `maveron_reviews_${productId}`,
-          JSON.stringify(clean)
-        );
-      } else {
-        setReviews([]);
+    let active = true;
+
+    async function loadApprovedProductReviews() {
+      let localClean: ProductReview[] = [];
+      try {
+        const saved = localStorage.getItem(`maveron_reviews_${productId}`);
+        if (saved) {
+          localClean = sanitizeReviews(JSON.parse(saved)).filter(
+            (r) => !r.productId || r.productId === productId
+          );
+        }
+      } catch {
+        localClean = [];
       }
-    } catch {
-      setReviews([]);
+
+      try {
+        const res = await fetch(`/api/reviews?t=${Date.now()}`, {
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (active && res.ok && data?.success && Array.isArray(data.reviews)) {
+          const apiClean = sanitizeReviews(data.reviews).filter(
+            (r) => r.productId === productId
+          );
+          const mapById = new Map<string, ProductReview>();
+          for (const item of [...apiClean, ...localClean]) {
+            if (!mapById.has(item.id)) {
+              mapById.set(item.id, item);
+            }
+          }
+          const merged = Array.from(mapById.values());
+          setReviews(merged);
+          try {
+            localStorage.setItem(
+              `maveron_reviews_${productId}`,
+              JSON.stringify(merged)
+            );
+          } catch {
+            // ignore
+          }
+          return;
+        }
+      } catch {
+        // fallback to local approved reviews
+      }
+
+      if (active) {
+        setReviews(localClean);
+      }
     }
+
+    void loadApprovedProductReviews();
+    return () => {
+      active = false;
+    };
   }, [productId]);
 
   const handleSelectColor = (col: string) => {
@@ -590,36 +678,53 @@ function ProductDetailsContent() {
     window.setTimeout(() => setAddedNotice(false), 2200);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") setRevPhoto(reader.result);
-    };
-    reader.readAsDataURL(file);
+    if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) return;
+    setUploadingPhoto(true);
+    try {
+      const url = await uploadReviewImageToCloudinary(file);
+      setRevPhoto(url);
+    } catch {
+      // ignore upload error
+    } finally {
+      setUploadingPhoto(false);
+      e.target.value = "";
+    }
   };
 
-  const handleReviewSubmit = (e: React.FormEvent) => {
+  const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!revName.trim() || !revComment.trim()) return;
-    const next = sanitizeReviews([
-      {
-        id: `pr-${Date.now()}`,
-        name: revName.trim(),
-        rating: revRating,
-        comment: revComment.trim(),
-        photo: revPhoto || undefined,
-      },
-      ...reviews,
-    ]);
-    setReviews(next);
+    setReviewNotice("");
+
+    const payload = {
+      productId,
+      name: revName.trim(),
+      rating: revRating,
+      comment: revComment.trim(),
+      photo: revPhoto || undefined,
+    };
+
     try {
-      localStorage.setItem(`maveron_reviews_${productId}`, JSON.stringify(next));
+      const res = await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        setReviewNotice(
+          lang === "bn"
+            ? "রিভিউ জমা হয়েছে! অ্যাডমিন অ্যাপ্রুভ করলে স্টোরে দেখা যাবে।"
+            : "Review submitted! It will be displayed once approved by admin."
+        );
+      }
     } catch {
-      // ignore
+      // ignore network error
     }
+
     setRevName("");
     setRevComment("");
     setRevRating(5);
@@ -1112,39 +1217,59 @@ function ProductDetailsContent() {
               />
               <button
                 type="submit"
-                className={`sm:col-span-2 text-xs sm:text-sm font-extrabold py-2 px-4 rounded-xl cursor-pointer ${t.cta}`}
+                disabled={uploadingPhoto}
+                className={`sm:col-span-2 disabled:opacity-50 text-xs sm:text-sm font-extrabold py-2 px-4 rounded-xl cursor-pointer ${t.cta}`}
               >
-                {isMounted && lang === "bn" ? "রিভিউ দিন" : "Post Review"}
+                {uploadingPhoto
+                  ? isMounted && lang === "bn"
+                    ? "আপলোড হচ্ছে..."
+                    : "Uploading..."
+                  : isMounted && lang === "bn"
+                  ? "রিভিউ দিন"
+                  : "Post Review"}
               </button>
             </div>
 
-            <label
-              className={`inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer ${t.pillBtn}`}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span suppressHydrationWarning>
-                {revPhoto
-                  ? isMounted && lang === "bn"
-                    ? "ছবি যুক্ত হয়েছে"
-                    : "Photo Attached"
-                  : isMounted && lang === "bn"
-                  ? "প্রোডাক্টের ছবি যোগ করুন"
-                  : "Add Product Photo"}
-              </span>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handlePhotoUpload}
-                className="hidden"
-              />
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label
+                className={`inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer ${t.pillBtn}`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span suppressHydrationWarning>
+                  {uploadingPhoto
+                    ? isMounted && lang === "bn"
+                      ? "ছবি আপলোড হচ্ছে..."
+                      : "Uploading photo..."
+                    : revPhoto
+                    ? isMounted && lang === "bn"
+                      ? "ছবি যুক্ত হয়েছে"
+                      : "Photo Attached"
+                    : isMounted && lang === "bn"
+                    ? "প্রোডাক্টের ছবি যোগ করুন"
+                    : "Add Product Photo"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={uploadingPhoto}
+                  onChange={handlePhotoUpload}
+                  className="hidden"
+                />
+              </label>
+
+              {reviewNotice && (
+                <span className="text-xs text-emerald-500 font-semibold">
+                  {reviewNotice}
+                </span>
+              )}
+            </div>
           </form>
 
           {reviews.length === 0 ? (
             <p className={`text-xs sm:text-sm ${t.mutedText}`}>
               {isMounted && lang === "bn"
-                ? "এই প্রোডাক্টে এখনো কোনো রিভিউ নেই।"
-                : "No reviews for this product yet."}
+                ? "এই প্রোডাক্টে এখনো কোনো অনুমোদিত রিভিউ নেই।"
+                : "No approved reviews for this product yet."}
             </p>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
