@@ -15,6 +15,91 @@ const ALLOWED_STATUSES = [
   "Cancelled",
 ];
 
+function getPathaoBaseUrl(): string {
+  const raw =
+    process.env.PATHAO_BASE_URL ||
+    process.env.PATHAO_BASE_UR ||
+    "https://api-hermes.pathao.com";
+  return raw.replace(/\/+$/, "");
+}
+
+async function fetchLiveCourierStatus(
+  courierName?: string,
+  trackingCode?: string
+): Promise<string | null> {
+  const c = String(courierName || "").toLowerCase();
+  const code = String(trackingCode || "").trim();
+  if (!c || !code) return null;
+
+  try {
+    if (
+      c.includes("steadfast") &&
+      process.env.STEADFAST_API_KEY &&
+      process.env.STEADFAST_SECRET_KEY
+    ) {
+      const res = await fetch(
+        `https://portal.packzy.com/api/v1/status_by_trackingcode/${encodeURIComponent(
+          code
+        )}`,
+        {
+          headers: {
+            "Api-Key": process.env.STEADFAST_API_KEY,
+            "Secret-Key": process.env.STEADFAST_SECRET_KEY,
+          },
+          cache: "no-store",
+        }
+      );
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        return String(data?.delivery_status || data?.status || "In Transit");
+      }
+    }
+
+    if (
+      c.includes("pathao") &&
+      process.env.PATHAO_CLIENT_ID &&
+      process.env.PATHAO_CLIENT_SECRET &&
+      process.env.PATHAO_USERNAME &&
+      process.env.PATHAO_PASSWORD
+    ) {
+      const baseUrl = getPathaoBaseUrl();
+      const tokenRes = await fetch(`${baseUrl}/aladdin/api/v1/issue-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: process.env.PATHAO_CLIENT_ID,
+          client_secret: process.env.PATHAO_CLIENT_SECRET,
+          grant_type: "password",
+          username: process.env.PATHAO_USERNAME,
+          password: process.env.PATHAO_PASSWORD,
+        }),
+      });
+      const tokenData = await tokenRes.json().catch(() => ({}));
+      if (tokenRes.ok && tokenData?.access_token) {
+        const infoRes = await fetch(
+          `${baseUrl}/aladdin/api/v1/orders/${encodeURIComponent(code)}/info`,
+          {
+            headers: {
+              Authorization: `Bearer ${tokenData.access_token}`,
+            },
+            cache: "no-store",
+          }
+        );
+        if (infoRes.ok) {
+          const infoData = await infoRes.json().catch(() => ({}));
+          return String(
+            infoData?.data?.order_status || infoData?.order_status || "In Transit"
+          );
+        }
+      }
+    }
+  } catch {
+    // fallback silently
+  }
+
+  return null;
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -45,7 +130,18 @@ export async function GET(
       );
     }
 
-    return NextResponse.json({ success: true, order });
+    const liveCourierStatus = await fetchLiveCourierStatus(
+      order.courierName as string | undefined,
+      order.courierTrackingCode as string | undefined
+    );
+
+    return NextResponse.json({
+      success: true,
+      order: {
+        ...order,
+        liveCourierStatus,
+      },
+    });
   } catch (err: unknown) {
     const message =
       err instanceof Error ? err.message : "Failed to fetch order";
