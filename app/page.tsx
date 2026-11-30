@@ -36,10 +36,6 @@ import {
   KeyRound,
   Wallet,
   Settings,
-  Clock,
-  ChevronRight,
-  Lock,
-  Check,
 } from "lucide-react";
 
 type FlashSaleConfig = {
@@ -81,7 +77,7 @@ type CustomerProfile = {
   phone?: string;
   district: string;
   address: string;
-  provider?: "email" | "phone" | "google" | "otp";
+  provider?: "email" | "phone" | "google" | "facebook" | "otp";
   verified?: boolean;
   lastActiveAt?: string;
 };
@@ -107,7 +103,6 @@ type DeliveryConfig = {
   bkashNumber: string;
   nagadNumber: string;
   rocketNumber: string;
-  flashSaleEndsAt?: string;
 };
 
 type SimpleReview = {
@@ -153,7 +148,6 @@ const DEFAULT_DELIVERY_CONFIG: DeliveryConfig = {
   bkashNumber: "01782141520",
   nagadNumber: "01782141520",
   rocketNumber: "015339196489",
-  flashSaleEndsAt: "",
 };
 
 const DELIVERY_LOCATIONS = [
@@ -198,49 +192,49 @@ const CATEGORY_IMAGES = {
 const FEATURED_CATEGORIES = [
   {
     title: "Men's Fashion",
-    subtitle: "Tailored Shirts, Panjabi & Streetwear",
+    subtitle: "Shirts, Panjabi & Streetwear",
     filterKey: "fashion" as const,
     subFilter: "Men's Fashion",
     image: CATEGORY_IMAGES.mensFashion,
   },
   {
     title: "Women's Fashion",
-    subtitle: "Co-ords, Kurtis & Modest Luxury",
+    subtitle: "Co-ords, Kurtis & Modest Wear",
     filterKey: "fashion" as const,
     subFilter: "Women's Fashion",
     image: CATEGORY_IMAGES.womensFashion,
   },
   {
     title: "Men's Footwear",
-    subtitle: "Minimal Sneakers, Loafers & Boots",
+    subtitle: "Sneakers, Loafers & Boots",
     filterKey: "fashion" as const,
     subFilter: "Men's Footwear",
     image: CATEGORY_IMAGES.mensFootwear,
   },
   {
     title: "Women's Footwear",
-    subtitle: "Sculpted Heels, Flats & Everyday Wear",
+    subtitle: "Heels, Flats & Casual Shoes",
     filterKey: "fashion" as const,
     subFilter: "Women's Footwear",
     image: CATEGORY_IMAGES.womensFootwear,
   },
   {
     title: "Gadgets",
-    subtitle: "Smartwatches, ANC Audio & Precision Tech",
+    subtitle: "Smartwatches, Audio & Tech",
     filterKey: "gadget" as const,
     subFilter: "Gadgets",
     image: CATEGORY_IMAGES.gadgets,
   },
   {
     title: "Beauty Products",
-    subtitle: "Clinical Skincare, Serums & Care",
+    subtitle: "Skincare, Serums & Care",
     filterKey: "fashion" as const,
     subFilter: "Beauty Products",
     image: CATEGORY_IMAGES.beautyProducts,
   },
   {
     title: "Mobile Accessories",
-    subtitle: "GaN Chargers, Powerbanks & Armor Cases",
+    subtitle: "Chargers, Powerbanks & Cases",
     filterKey: "gadget" as const,
     subFilter: "Mobile Accessories",
     image: CATEGORY_IMAGES.mobileAccessories,
@@ -515,9 +509,7 @@ function resolveAdminColorImages(
   return map;
 }
 
-function resolveFlashSale(
-  item: Record<string, unknown>
-): FlashSaleConfig | undefined {
+function resolveFlashSale(item: Record<string, unknown>): FlashSaleConfig | undefined {
   const raw = item?.flashSale;
   if (!raw || typeof raw !== "object") return undefined;
   const obj = raw as Record<string, unknown>;
@@ -532,9 +524,7 @@ function resolveFlashSale(
     enabled: Boolean(obj.enabled) && !isExpired,
     endsAt,
     discountPercent:
-      obj.discountPercent !== undefined
-        ? Number(obj.discountPercent)
-        : undefined,
+      obj.discountPercent !== undefined ? Number(obj.discountPercent) : undefined,
   };
 }
 
@@ -586,6 +576,7 @@ function getDiscountPercent(price: number, oldPrice?: number): number | null {
   return Math.round(((oldPrice - price) / oldPrice) * 100);
 }
 
+// Show ONLY approved reviews on storefront (exclude pending/rejected)
 function sanitizeAuthenticReviews(raw: unknown): SimpleReview[] {
   if (!Array.isArray(raw)) return [];
   const blockedNames = new Set([
@@ -696,7 +687,7 @@ function applyThemeToDocument(mode: ThemeMode) {
     document.documentElement.style.colorScheme =
       mode === "light" ? "light" : "dark";
     document.documentElement.style.backgroundColor =
-      mode === "light" ? "#F7F7F8" : "#070709";
+      mode === "light" ? "#F4F4F6" : "#09090B";
   } catch {
     // ignore
   }
@@ -767,18 +758,17 @@ export default function HomeStore() {
   const [reviewText, setReviewText] = useState("");
   const [reviewPhoto, setReviewPhoto] = useState<string>("");
   const [uploadingReviewPhoto, setUploadingReviewPhoto] = useState(false);
-
+const [couponCode, setCouponCode] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discountAmount: number;
+  } | null>(null);
+  const [couponMessage, setCouponMessage] = useState("");
+  const [copiedWallet, setCopiedWallet] = useState(false);
   // Delivery & Wallet Config synced from Admin Settings
   const [deliveryConfig, setDeliveryConfig] = useState<DeliveryConfig>(
     DEFAULT_DELIVERY_CONFIG
   );
-
-  // Flash Sale Countdown State (uses configured endsAt if available, otherwise rolls cleanly to midnight)
-  const [countdown, setCountdown] = useState({
-    hours: "00",
-    minutes: "00",
-    seconds: "00",
-  });
 
   // Location & User Auth/Account States
   const [deliveryLocation, setDeliveryLocation] = useState("Mymensingh");
@@ -822,7 +812,6 @@ export default function HomeStore() {
   // Interactive States
   const [wishlist, setWishlist] = useState<string[]>([]);
   const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
-  const [quickViewActiveImage, setQuickViewActiveImage] = useState<string>("");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
@@ -862,50 +851,46 @@ export default function HomeStore() {
     customerUser?.email && customerUser?.verified
   );
 
-  // Luxury Monochrome + Brushed Silver Design Tokens
   const t = {
     pageBg: isLight
-      ? "bg-[#F7F7F8] text-[#0D0D10] selection:bg-[#0D0D10] selection:text-white"
-      : "bg-[#070709] text-[#F4F4F6] selection:bg-[#E4E4E7] selection:text-[#070709]",
-    announcementBg: isLight
-      ? "bg-[#0D0D10] text-zinc-200 border-b border-zinc-800"
-      : "bg-[#111115] text-zinc-300 border-b border-zinc-800/90",
+      ? "bg-[#F4F4F6] text-[#111114] selection:bg-[#111114] selection:text-white"
+      : "bg-[#09090B] text-[#F4F4F5] selection:bg-[#E4E4E7] selection:text-[#09090B]",
     headerBg: isLight
-      ? "bg-white/90 backdrop-blur-xl border-b border-zinc-200/80"
-      : "bg-[#09090C]/90 backdrop-blur-xl border-b border-zinc-800/80",
+      ? "bg-white/95 backdrop-blur-md border-b border-zinc-200"
+      : "bg-[#09090B]/95 backdrop-blur-md border-b border-zinc-800",
     surface: isLight
-      ? "bg-white border border-zinc-200/85 shadow-[0_8px_30px_rgba(13,13,16,0.04)]"
-      : "bg-[#101014] border border-zinc-800/85 shadow-[0_12px_36px_rgba(0,0,0,0.45)]",
+      ? "bg-white border border-zinc-200/90 shadow-2xs"
+      : "bg-[#121216] border border-zinc-800 shadow-sm",
     surfaceAlt: isLight
-      ? "bg-[#F3F3F5] border border-zinc-200/80"
-      : "bg-[#16161B] border border-zinc-800/80",
+      ? "bg-zinc-100/90 border border-zinc-200"
+      : "bg-zinc-900/90 border border-zinc-800",
     pillBtn: isLight
-      ? "bg-[#F4F4F6] hover:bg-zinc-200/80 text-zinc-900 border border-zinc-200"
-      : "bg-[#16161B] hover:bg-zinc-800 text-zinc-100 border border-zinc-800",
-    titleText: isLight ? "text-[#0D0D10]" : "text-white",
+      ? "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-300/80"
+      : "bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700/80",
+    titleText: isLight ? "text-[#111114]" : "text-white",
     headingGradient: isLight
-      ? "bg-gradient-to-r from-[#0D0D10] via-[#27272A] to-[#52525B] bg-clip-text text-transparent"
+      ? "bg-gradient-to-r from-[#111114] via-[#27272A] to-[#52525B] bg-clip-text text-transparent"
       : "bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent",
     bodyText: isLight ? "text-zinc-700" : "text-zinc-300",
     mutedText: isLight ? "text-zinc-500" : "text-zinc-400",
     silverCta: isLight
-      ? "bg-gradient-to-b from-[#232329] via-[#131317] to-[#09090B] hover:opacity-95 text-white shadow-[0_6px_20px_rgba(9,9,11,0.18)] border border-zinc-700/60"
-      : "bg-gradient-to-b from-white via-zinc-200 to-zinc-400 hover:brightness-105 text-zinc-950 shadow-[0_6px_24px_rgba(255,255,255,0.14)] border border-white/60",
+      ? "bg-gradient-to-b from-[#27272A] via-[#18181B] to-[#09090B] hover:opacity-95 text-white shadow-sm"
+      : "bg-gradient-to-b from-zinc-100 via-zinc-200 to-zinc-400 hover:brightness-105 text-zinc-950 shadow-md",
     chipActive: isLight
-      ? "bg-[#0D0D10] text-white border-[#0D0D10]"
+      ? "bg-[#18181B] text-white border-[#18181B]"
       : "bg-white text-zinc-950 border-white",
     chipIdle: isLight
-      ? "bg-[#F4F4F6] text-zinc-700 hover:bg-zinc-200/80 border-zinc-200"
-      : "bg-[#15151A] text-zinc-300 hover:bg-zinc-800 border-zinc-800",
+      ? "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 border-zinc-200"
+      : "bg-zinc-900 text-zinc-300 hover:bg-zinc-800 border-zinc-800",
     input: isLight
-      ? "bg-[#F6F6F8] border border-zinc-300/90 text-[#0D0D10] placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white"
-      : "bg-[#141419] border border-zinc-700/90 text-white placeholder:text-zinc-500 focus:border-zinc-300 focus:bg-[#18181F]",
+      ? "bg-zinc-100 border border-zinc-300 text-[#111114] placeholder:text-zinc-500 focus:border-zinc-500"
+      : "bg-zinc-900 border border-zinc-700 text-white placeholder:text-zinc-500 focus:border-zinc-400",
     footerBg: isLight
       ? "bg-white text-zinc-700 border-t border-zinc-200"
-      : "bg-[#0A0A0D] text-zinc-300 border-t border-zinc-800/80",
+      : "bg-[#0E0E12] text-zinc-300 border-t border-zinc-800",
     navBg: isLight
-      ? "bg-white/95 backdrop-blur-xl border border-zinc-200/90 shadow-[0_12px_36px_rgba(0,0,0,0.12)]"
-      : "bg-[#111116]/95 backdrop-blur-xl border border-zinc-800 shadow-[0_16px_40px_rgba(0,0,0,0.75)]",
+      ? "bg-white/95 backdrop-blur-md border border-zinc-200 shadow-xl"
+      : "bg-[#121216]/95 backdrop-blur-md border border-zinc-800 shadow-2xl",
   };
 
   const catLabelText = (label: string) =>
@@ -926,7 +911,7 @@ export default function HomeStore() {
     }
   };
 
-  const syncReviewsFromApi = async () => {
+const syncReviewsFromApi = async () => {
     try {
       const res = await fetch(`/api/reviews?t=${Date.now()}`, {
         cache: "no-store",
@@ -965,48 +950,6 @@ export default function HomeStore() {
     applyThemeToDocument(initialTheme);
     setIsMounted(true);
   }, []);
-
-  // Live Flash Sale Countdown synced with Admin endsAt or end-of-day
-  useEffect(() => {
-    if (!isMounted) return;
-    const updateClock = () => {
-      const now = Date.now();
-      let targetMs = 0;
-
-      const productEndsAt = products.find(
-        (p) => p.flashSale?.enabled && p.flashSale.endsAt
-      )?.flashSale?.endsAt;
-      const rawEnd = productEndsAt || deliveryConfig.flashSaleEndsAt;
-
-      if (rawEnd) {
-        const parsed = Date.parse(rawEnd);
-        if (Number.isFinite(parsed) && parsed > now) {
-          targetMs = parsed;
-        }
-      }
-
-      if (!targetMs) {
-        const endOfDay = new Date();
-        endOfDay.setHours(23, 59, 59, 999);
-        targetMs = endOfDay.getTime();
-      }
-
-      const diff = Math.max(0, targetMs - now);
-      const hrs = Math.floor(diff / (1000 * 60 * 60));
-      const mins = Math.floor((diff / (1000 * 60)) % 60);
-      const secs = Math.floor((diff / 1000) % 60);
-
-      setCountdown({
-        hours: String(hrs).padStart(2, "0"),
-        minutes: String(mins).padStart(2, "0"),
-        seconds: String(secs).padStart(2, "0"),
-      });
-    };
-
-    updateClock();
-    const timer = window.setInterval(updateClock, 1000);
-    return () => window.clearInterval(timer);
-  }, [isMounted, products, deliveryConfig.flashSaleEndsAt]);
 
   useEffect(() => {
     if ("scrollRestoration" in window.history) {
@@ -1098,7 +1041,6 @@ export default function HomeStore() {
           bkashNumber: String(parsed.bkashNumber || "01782141520"),
           nagadNumber: String(parsed.nagadNumber || "01782141520"),
           rocketNumber: String(parsed.rocketNumber || "015339196489"),
-          flashSaleEndsAt: String(parsed.flashSaleEndsAt || ""),
         });
       }
     } catch (err) {
@@ -1600,13 +1542,6 @@ export default function HomeStore() {
     setIsAccountModalOpen(true);
   };
 
-  const openQuickView = (product: Product) => {
-    setQuickViewProduct(product);
-    const chosenCol =
-      selectedColors[product.id] || product.colors?.[0] || undefined;
-    setQuickViewActiveImage(getImageForColor(product, chosenCol));
-  };
-
   const handleSaveAccountProfile = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerUser) return;
@@ -1721,7 +1656,6 @@ export default function HomeStore() {
       nextPath
     )}${modeQuery}`;
   };
-
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -1914,6 +1848,7 @@ export default function HomeStore() {
     );
   };
 
+  // Updated to upload review photo to Cloudinary via /api/upload instead of raw base64
   const handleReviewPhotoChange = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -1963,7 +1898,7 @@ export default function HomeStore() {
     }
   };
 
-  const handleAddSimpleReview = async (e: React.FormEvent) => {
+ const handleAddSimpleReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewName.trim() || !reviewText.trim()) return;
 
@@ -2015,8 +1950,7 @@ export default function HomeStore() {
         : "Review submitted to admin! It will appear on the storefront once approved."
     );
   };
-
-  const toggleWishlist = (product: Product) => {
+       const toggleWishlist = (product: Product) => {
     setWishlist((prev) => {
       const exists = prev.includes(product.id);
       const next = exists
@@ -2045,28 +1979,6 @@ export default function HomeStore() {
       return st !== "delivered" && st !== "cancelled";
     }).length;
   }, [userOrders]);
-
-  // Curated Signature Highlights (Trending, New Arrivals, Best Sellers derived from real DB products)
-  const spotlightCollections = useMemo(() => {
-    const newArrivals = products
-      .filter((p) => (p.badge || "").toLowerCase().includes("new"))
-      .slice(0, 4);
-    const bestSellers = products
-      .filter(
-        (p) =>
-          (p.badge || "").toLowerCase().includes("best") ||
-          (p.badge || "").toLowerCase().includes("hot")
-      )
-      .slice(0, 4);
-    return {
-      newArrivals:
-        newArrivals.length > 0 ? newArrivals : products.slice(0, 4),
-      bestSellers:
-        bestSellers.length > 0
-          ? bestSellers
-          : products.slice(Math.min(4, products.length), 8),
-    };
-  }, [products]);
 
   const relatedProducts = useMemo(() => {
     if (!quickViewProduct) {
@@ -2275,7 +2187,52 @@ export default function HomeStore() {
       : paymentMethod === "Nagad"
       ? deliveryConfig.nagadNumber || "01782141520"
       : deliveryConfig.rocketNumber || "015339196489";
+const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> = {
+    MAVERON10: { type: "percent", value: 10 },
+    FIRST100: { type: "flat", value: 100 },
+  };
 
+  const couponDiscount = useMemo(() => {
+    if (!appliedCoupon || subtotal <= 0) return 0;
+    return Math.min(appliedCoupon.discountAmount, subtotal);
+  }, [appliedCoupon, subtotal]);
+
+  const handleApplyCoupon = () => {
+    const cleaned = couponCode.trim().toUpperCase();
+    if (!cleaned) {
+      setCouponMessage(lang === "bn" ? "কুপন কোড লিখুন।" : "Enter a coupon code.");
+      return;
+    }
+    const rule = PROMO_CODES[cleaned];
+    if (!rule) {
+      setAppliedCoupon(null);
+      setCouponMessage(
+        lang === "bn" ? "কুপন কোডটি সঠিক নয়।" : "Invalid or expired coupon code."
+      );
+      return;
+    }
+    const rawDiscount =
+      rule.type === "percent"
+        ? Math.round((subtotal * rule.value) / 100)
+        : rule.value;
+    setAppliedCoupon({ code: cleaned, discountAmount: rawDiscount });
+    setCouponMessage(
+      lang === "bn"
+        ? `${cleaned} কোডে ৳${rawDiscount} ছাড় যুক্ত হয়েছে!`
+        : `${cleaned} applied — ৳${rawDiscount} off!`
+    );
+  };
+
+  const handleCopyWalletNumber = async (num: string) => {
+    try {
+      await navigator.clipboard.writeText(num);
+      setCopiedWallet(true);
+      notify(lang === "bn" ? `নম্বর কপি হয়েছে: ${num}` : `Copied: ${num}`);
+      window.setTimeout(() => setCopiedWallet(false), 2000);
+    } catch {
+      notify(lang === "bn" ? "কপি করা যায়নি" : "Could not copy number");
+    }
+  };
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -2490,68 +2447,34 @@ export default function HomeStore() {
   return (
     <div
       suppressHydrationWarning
-      className={`min-h-screen pb-24 lg:pb-20 transition-colors duration-200 ${t.pageBg}`}
+      className={`min-h-screen pb-24 lg:pb-20 ${t.pageBg}`}
     >
       {/* Toast Notification */}
       {isMounted && toastMessage && (
         <div
-          className={`fixed bottom-24 lg:bottom-10 left-1/2 -translate-x-1/2 z-[60] text-xs sm:text-sm font-medium px-5 py-2.5 rounded-full shadow-2xl flex items-center gap-2 ${
+          className={`fixed bottom-24 lg:bottom-20 left-1/2 -translate-x-1/2 z-[60] text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg ${
             isLight
-              ? "bg-[#0D0D10] text-white border border-zinc-700"
-              : "bg-[#16161C] text-[#F4F4F5] border border-zinc-600/80"
+              ? "bg-[#18181B] text-white border border-zinc-700"
+              : "bg-[#18181B] text-[#F4F4F5] border border-zinc-600/70"
           }`}
         >
-          <Sparkles className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-          <span>{toastMessage}</span>
+          {toastMessage}
         </div>
       )}
 
-      {/* Luxury Announcement Bar */}
-      <div
-        suppressHydrationWarning
-        className={`w-full py-2 px-3 text-[11px] sm:text-xs font-medium tracking-wider ${t.announcementBg}`}
-      >
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
-          <span className="hidden md:inline-flex items-center gap-1.5 text-zinc-400">
-            <ShieldCheck className="w-3.5 h-3.5 text-zinc-300" />
-            {isMounted && lang === "bn"
-              ? "১০০% অরিজিনাল ফ্যাশন ও গ্যাজেট"
-              : "100% Authentic Fashion & Precision Tech"}
-          </span>
-
-          <p className="text-center flex-1 uppercase tracking-[0.16em] text-[10px] sm:text-[11px] font-semibold">
-            {isMounted && lang === "bn"
-              ? `${BRAND_NAME} • ${BRAND_TAGLINE} • সারা দেশে ক্যাশ অন ডেলিভারি`
-              : `${BRAND_NAME} — ${BRAND_TAGLINE} • NATIONWIDE DELIVERY`}
-          </p>
-
-          <Link
-            href="/track-order"
-            onClick={rememberCurrentScroll}
-            className="hidden sm:inline-flex items-center gap-1 text-zinc-300 hover:text-white transition"
-          >
-            <span>
-              {isMounted && lang === "bn" ? "অর্ডার ট্র্যাক" : "Track Order"}
-            </span>
-            <ChevronRight className="w-3 h-3" />
-          </Link>
-        </div>
-      </div>
-
-      {/* Luxury Sticky Navigation Bar */}
+      {/* Clean Single-Row Sticky Navigation Bar */}
       <header
         suppressHydrationWarning
         className={`sticky top-0 z-30 ${t.headerBg}`}
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 sm:h-[72px] flex items-center justify-between gap-2">
-          {/* Left: Mobile Menu + Brand Wordmark + Location */}
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-4 h-15 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               suppressHydrationWarning
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label="Toggle Menu"
-              className={`lg:hidden p-2 rounded-xl cursor-pointer shrink-0 transition ${
+              className={`lg:hidden p-1.5 sm:p-2 rounded-lg cursor-pointer shrink-0 ${
                 isLight
                   ? "hover:bg-zinc-100 text-zinc-900"
                   : "hover:bg-zinc-900 text-zinc-200"
@@ -2571,110 +2494,47 @@ export default function HomeStore() {
                 setActiveBottomTab("home");
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}
-              className="flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0 group"
+              className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0"
             >
               <img
                 src={LOGO_SRC}
                 alt={BRAND_NAME}
-                className="h-8 sm:h-9 w-auto max-w-[38px] sm:max-w-none object-contain rounded-lg shrink-0 transition-transform duration-300 group-hover:scale-105"
+                className="h-7 sm:h-9 w-auto max-w-[36px] sm:max-w-none object-contain rounded-md shrink-0"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).style.display = "none";
                 }}
               />
-              <div className="flex flex-col">
-                <span
-                  suppressHydrationWarning
-                  className={`font-serif font-bold text-base sm:text-2xl tracking-[0.2em] leading-none whitespace-nowrap ${t.headingGradient}`}
-                >
-                  {BRAND_NAME}
-                </span>
-                <span
-                  className={`hidden sm:block text-[8px] tracking-[0.28em] uppercase mt-1 ${t.mutedText}`}
-                >
-                  {BRAND_TAGLINE}
-                </span>
-              </div>
+              <span
+                suppressHydrationWarning
+                className={`font-black text-sm sm:text-xl tracking-wider whitespace-nowrap ${t.headingGradient}`}
+              >
+                {BRAND_NAME}
+              </span>
             </a>
 
             <button
               type="button"
               suppressHydrationWarning
               onClick={() => setIsLocationModalOpen(true)}
-              className={`hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
+              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
             >
               <MapPin className={`w-3.5 h-3.5 shrink-0 ${t.mutedText}`} />
               <span suppressHydrationWarning>
                 {isMounted && lang === "bn"
                   ? `ডেলিভারি: ${deliveryLocation}`
-                  : deliveryLocation}
+                  : `Deliver to ${deliveryLocation}`}
               </span>
             </button>
           </div>
 
-          {/* Center Desktop Category Navigation */}
-          <nav className="hidden lg:flex items-center gap-6 text-xs font-semibold tracking-wider uppercase">
-            <button
-              type="button"
-              onClick={() => jumpToCatalog({ cat: "all", sub: "all" })}
-              className={`cursor-pointer transition ${
-                selectedCategory === "all" &&
-                selectedSubCategory === "all" &&
-                !flashSaleOnly
-                  ? t.titleText
-                  : t.mutedText
-              } hover:opacity-80`}
-            >
-              {isMounted && lang === "bn" ? "সব কালেকশন" : "All"}
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog({ cat: "fashion", sub: "all" })}
-              className={`cursor-pointer transition ${
-                selectedCategory === "fashion" && selectedSubCategory === "all"
-                  ? t.titleText
-                  : t.mutedText
-              } hover:opacity-80`}
-            >
-              {isMounted && lang === "bn" ? "ফ্যাশন" : "Fashion"}
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog({ cat: "gadget", sub: "all" })}
-              className={`cursor-pointer transition ${
-                selectedCategory === "gadget" && selectedSubCategory === "all"
-                  ? t.titleText
-                  : t.mutedText
-              } hover:opacity-80`}
-            >
-              {isMounted && lang === "bn" ? "গ্যাজেটস" : "Gadgets"}
-            </button>
-            <button
-              type="button"
-              onClick={() => jumpToCatalog({ flashOnly: true })}
-              className={`inline-flex items-center gap-1 cursor-pointer transition ${
-                flashSaleOnly ? "text-rose-500" : t.mutedText
-              } hover:opacity-80`}
-            >
-              <Flame className="w-3.5 h-3.5 text-rose-500" />
-              <span>{isMounted && lang === "bn" ? "ফ্ল্যাশ সেল" : "Flash Sale"}</span>
-            </button>
-            <Link
-              href="/track-order"
-              onClick={rememberCurrentScroll}
-              className={`transition ${t.mutedText} hover:opacity-80`}
-            >
-              {isMounted && lang === "bn" ? "ট্র্যাক অর্ডার" : "Track Order"}
-            </Link>
-          </nav>
-
-          {/* Right Controls: Search + Wishlist + Cart (Desktop) + Theme + Language */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Right Side: Search + Light/Night Mode + Language Switch */}
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               suppressHydrationWarning
               onClick={() => setSearchOverlayOpen(true)}
               aria-label="Open Search Overlay"
-              className={`w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
+              className={`w-8 h-8 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
             >
               <Search
                 className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${t.mutedText}`}
@@ -2687,89 +2547,24 @@ export default function HomeStore() {
             <button
               type="button"
               suppressHydrationWarning
-              onClick={() =>
-                jumpToCatalog({ wishlistOnly: !showWishlistOnly })
-              }
-              aria-label="Wishlist"
-              className={`hidden sm:flex relative w-10 h-10 rounded-full items-center justify-center transition cursor-pointer shrink-0 ${t.pillBtn}`}
-            >
-              <Heart
-                className={`w-4 h-4 ${
-                  showWishlistOnly || wishlist.length > 0
-                    ? "fill-rose-500 text-rose-500"
-                    : t.mutedText
-                }`}
-              />
-              {isMounted && wishlist.length > 0 && (
-                <span className="absolute -top-1 -right-1 text-[9px] font-extrabold min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white flex items-center justify-center">
-                  {wishlist.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              suppressHydrationWarning
-              onClick={() => {
-                setActiveBottomTab("cart");
-                setIsCartOpen(true);
-              }}
-              aria-label="Shopping Bag"
-              className={`hidden lg:flex relative h-10 px-3.5 rounded-full items-center justify-center gap-1.5 text-xs font-bold transition cursor-pointer shrink-0 ${t.pillBtn}`}
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span>{isMounted && lang === "bn" ? "ব্যাগ" : "Bag"}</span>
-              {isMounted && totalCartCount > 0 && (
-                <span
-                  className={`text-[10px] font-extrabold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center ${
-                    isLight
-                      ? "bg-[#0D0D10] text-white"
-                      : "bg-white text-zinc-950"
-                  }`}
-                >
-                  {totalCartCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              suppressHydrationWarning
-              onClick={openAccountModal}
-              aria-label="Account"
-              className={`hidden lg:flex h-10 px-3.5 rounded-full items-center justify-center gap-1.5 text-xs font-bold transition cursor-pointer shrink-0 ${t.pillBtn}`}
-            >
-              <User className="w-4 h-4" />
-              <span>
-                {isMounted && customerUser
-                  ? customerUser.name.split(" ")[0]
-                  : isMounted && lang === "bn"
-                  ? "লগইন"
-                  : "Sign In"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              suppressHydrationWarning
               onClick={toggleThemeMode}
               aria-label="Toggle Light or Night Mode"
               title={
                 isLight ? "Switch to Night Mode" : "Switch to Light Mode"
               }
-              className={`w-9 h-9 sm:w-auto sm:h-10 sm:px-3 rounded-full flex items-center justify-center gap-1 text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
+              className={`h-8 sm:h-10 px-2 sm:px-3 rounded-full flex items-center justify-center gap-1 text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
             >
               {isLight ? (
                 <>
                   <Moon className="w-3.5 h-3.5 text-zinc-800 shrink-0" />
-                  <span suppressHydrationWarning className="hidden xl:inline">
+                  <span suppressHydrationWarning className="hidden sm:inline">
                     {isMounted && lang === "bn" ? "নাইট" : "Night"}
                   </span>
                 </>
               ) : (
                 <>
                   <Sun className="w-3.5 h-3.5 text-zinc-200 shrink-0" />
-                  <span suppressHydrationWarning className="hidden xl:inline">
+                  <span suppressHydrationWarning className="hidden sm:inline">
                     {isMounted && lang === "bn" ? "লাইট" : "Light"}
                   </span>
                 </>
@@ -2781,7 +2576,7 @@ export default function HomeStore() {
               suppressHydrationWarning
               onClick={toggleLanguage}
               title="Switch Language (English / বাংলা)"
-              className={`h-9 sm:h-10 px-2.5 sm:px-3.5 rounded-full flex items-center justify-center gap-1 text-[11px] sm:text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
+              className={`h-8 sm:h-10 px-2 sm:px-3.5 rounded-full flex items-center justify-center gap-1 text-[11px] sm:text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${t.pillBtn}`}
             >
               <Globe className={`w-3.5 h-3.5 shrink-0 ${t.mutedText}`} />
               <span suppressHydrationWarning>
@@ -2797,7 +2592,7 @@ export default function HomeStore() {
             className={`lg:hidden border-t px-4 py-4 space-y-3 ${
               isLight
                 ? "bg-white border-zinc-200"
-                : "bg-[#101014] border-zinc-800"
+                : "bg-[#111115] border-zinc-800"
             }`}
           >
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -2833,54 +2628,48 @@ export default function HomeStore() {
             </div>
 
             <div
-              className={`flex flex-col gap-1 text-sm font-medium ${t.bodyText}`}
+              className={`flex flex-col gap-1.5 text-sm font-medium ${t.bodyText}`}
             >
               {STORE_CATEGORIES.map((catName) => (
                 <button
                   key={catName}
                   type="button"
                   onClick={() => jumpToCatalog({ sub: catName })}
-                  className={`text-left py-2 px-2 rounded-lg cursor-pointer ${
-                    isLight ? "hover:bg-zinc-100" : "hover:bg-zinc-900"
+                  className={`text-left py-1.5 cursor-pointer ${
+                    isLight ? "hover:text-zinc-950" : "hover:text-white"
                   }`}
                 >
                   {catLabelText(catName)}
                 </button>
               ))}
-              <div
-                className={`pt-2 mt-1 border-t space-y-1 ${
-                  isLight ? "border-zinc-200" : "border-zinc-800"
-                }`}
+              <Link
+                href="/track-order"
+                onClick={() => {
+                  rememberCurrentScroll();
+                  setMobileMenuOpen(false);
+                }}
+                className={`py-1.5 font-semibold block ${t.titleText}`}
               >
-                <Link
-                  href="/track-order"
-                  onClick={() => {
-                    rememberCurrentScroll();
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`py-2 px-2 font-semibold block ${t.titleText}`}
-                >
-                  {lang === "bn" ? "অর্ডার ট্র্যাক করুন" : "Track Order"}
-                </Link>
-                <Link
-                  href="/policies"
-                  onClick={() => {
-                    rememberCurrentScroll();
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`py-2 px-2 block text-xs ${t.mutedText}`}
-                >
-                  {lang === "bn"
-                    ? "রিটার্ন, এক্সচেঞ্জ ও ডেলিভারি পলিসি"
-                    : "Return, Exchange & Delivery Policy"}
-                </Link>
-              </div>
+                {lang === "bn" ? "অর্ডার ট্র্যাক করুন" : "Track Order"}
+              </Link>
+              <Link
+                href="/policies"
+                onClick={() => {
+                  rememberCurrentScroll();
+                  setMobileMenuOpen(false);
+                }}
+                className={`py-1.5 block ${t.mutedText}`}
+              >
+                {lang === "bn"
+                  ? "রিটার্ন, এক্সচেঞ্জ ও ডেলিভারি পলিসি"
+                  : "Return, Exchange & Delivery Policy"}
+              </Link>
             </div>
           </div>
         )}
       </header>
 
-      {/* Modern Search Overlay with Instant Suggestions */}
+      {/* Modern Search Overlay */}
       {isMounted && searchOverlayOpen && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md p-4 sm:p-8 flex flex-col items-center">
           <div
@@ -2900,8 +2689,8 @@ export default function HomeStore() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={
                     lang === "bn"
-                      ? "ফ্যাশন, ফুটওয়্যার, বিউটি বা গ্যাজেট খুঁজুন..."
-                      : "Search luxury fashion, footwear, beauty, gadgets..."
+                      ? "ফ্যাশন, জুতা, বিউটি বা গ্যাজেট খুঁজুন..."
+                      : "Search fashion, footwear, beauty, gadgets..."
                   }
                   className={`w-full text-sm sm:text-base outline-none bg-transparent ${t.titleText}`}
                 />
@@ -2914,31 +2703,6 @@ export default function HomeStore() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            {!searchQuery.trim() && (
-              <div className="space-y-2">
-                <p
-                  className={`text-[10px] font-bold uppercase tracking-widest ${t.mutedText}`}
-                >
-                  {lang === "bn" ? "জনপ্রিয় ক্যাটাগরি" : "Popular Searches"}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {STORE_CATEGORIES.map((cat) => (
-                    <button
-                      key={`qs-${cat}`}
-                      type="button"
-                      onClick={() => {
-                        setSearchOverlayOpen(false);
-                        jumpToCatalog({ sub: cat });
-                      }}
-                      className={`text-xs font-semibold px-3 py-1.5 rounded-full cursor-pointer ${t.pillBtn}`}
-                    >
-                      {catLabelText(cat)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {searchQuery.trim() && (
               <div
@@ -3001,18 +2765,18 @@ export default function HomeStore() {
                 }}
                 className={`text-xs font-extrabold px-4 py-2 rounded-xl cursor-pointer ${t.silverCta}`}
               >
-                {lang === "bn" ? "ক্যাটালগে দেখুন" : "View All in Catalog"}
+                {lang === "bn" ? "ক্যাটালগে দেখুন" : "View in Catalog"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Editorial Luxury Hero Section (Balanced Fashion & Precision Tech) */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-6 pb-8">
+      {/* Responsive Hero Banner */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-8">
         <div
           suppressHydrationWarning
-          className={`relative w-full min-h-[260px] sm:min-h-[360px] lg:min-h-[440px] rounded-3xl overflow-hidden shadow-2xl border flex items-end ${
+          className={`relative w-full h-[210px] sm:h-[280px] md:h-[340px] lg:h-[390px] rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl border ${
             isLight
               ? "bg-[#09090B] border-zinc-300"
               : "bg-[#09090B] border-zinc-800"
@@ -3020,80 +2784,44 @@ export default function HomeStore() {
         >
           <img
             src={HERO_BANNER_SRC}
-            alt="MAVÉRON Fashion & Tech Editorial"
-            className="absolute inset-0 w-full h-full object-cover object-center scale-[1.01] transition-transform duration-700"
+            alt="MAVÉRON Hero Banner"
+            className="w-full h-full object-cover object-center"
             onError={(e) => {
               (e.currentTarget as HTMLImageElement).src = LOGIN_SILK_BG_SRC;
             }}
           />
 
-          <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/50 to-black/15 pointer-events-none" />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20 pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-black/10 pointer-events-none" />
 
-          <div className="relative z-10 p-5 sm:p-10 lg:p-14 max-w-2xl space-y-3 sm:space-y-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[10px] sm:text-xs font-semibold tracking-[0.22em] uppercase text-zinc-200">
-              <span>{BRAND_NAME}</span>
-              <span className="text-zinc-400">•</span>
-              <span>{BRAND_TAGLINE}</span>
-            </div>
-
-            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-serif font-bold tracking-tight text-white leading-[1.15]">
-              {isMounted && lang === "bn"
-                ? "আধুনিক ফ্যাশন ও প্রিসিশন গ্যাজেটের অনন্য মেলবন্ধন"
-                : "Refined Fashion & Precision Tech, Engineered for Everyday."}
-            </h1>
-
-            <p className="text-xs sm:text-sm text-zinc-300 max-w-lg leading-relaxed hidden sm:block">
-              {isMounted && lang === "bn"
-                ? "প্রিমিয়াম মেনস ও উইমেনস ফ্যাশন, ফুটওয়্যার, স্কিনকেয়ার এবং স্মার্ট গ্যাজেট—সারা দেশে দ্রুত ক্যাশ অন ডেলিভারিতে।"
-                : "Discover curated menswear, womenswear, footwear, skincare, and flagship smart gadgets—delivered nationwide with open-parcel verification."}
-            </p>
-
-            <div className="pt-1 flex flex-wrap items-center gap-2.5 sm:gap-3">
-              <button
-                type="button"
-                suppressHydrationWarning
-                onClick={() => jumpToCatalog({ cat: "fashion", sub: "all" })}
-                className="inline-flex items-center gap-2 bg-gradient-to-b from-white via-zinc-200 to-zinc-400 hover:brightness-105 active:scale-[0.99] text-zinc-950 text-xs sm:text-sm font-extrabold px-5 sm:px-6 py-2.5 sm:py-3 rounded-full shadow-lg border border-white/70 transition cursor-pointer"
-              >
-                <span>
-                  {isMounted && lang === "bn"
-                    ? "ফ্যাশন কালেকশন"
-                    : "Explore Fashion"}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                suppressHydrationWarning
-                onClick={() => jumpToCatalog({ cat: "gadget", sub: "all" })}
-                className="inline-flex items-center gap-2 bg-black/55 hover:bg-black/80 backdrop-blur-md text-white text-xs sm:text-sm font-bold px-5 sm:px-6 py-2.5 sm:py-3 rounded-full border border-zinc-500/70 transition cursor-pointer"
-              >
-                <span>
-                  {isMounted && lang === "bn"
-                    ? "গ্যাজেট ও টেক"
-                    : "Shop Gadgets"}
-                </span>
-              </button>
-            </div>
+          <div className="absolute bottom-3.5 left-4 sm:bottom-6 sm:left-8 md:left-10 z-10">
+            <button
+              type="button"
+              suppressHydrationWarning
+              onClick={() => jumpToCatalog({ cat: "all", sub: "all" })}
+              className="inline-flex items-center gap-1.5 bg-gradient-to-b from-zinc-100 via-zinc-200 to-zinc-400 hover:brightness-105 active:scale-[0.99] text-zinc-950 text-xs sm:text-sm font-extrabold px-4 sm:px-6 py-1.5 sm:py-2.5 rounded-full shadow-lg border border-white/60 transition cursor-pointer"
+            >
+              <span suppressHydrationWarning>
+                {isMounted && lang === "bn" ? "এখনই কিনুন" : "Shop Now"}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
           </div>
         </div>
       </section>
 
-      {/* Flash Sale Banner with Live Countdown */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-6 pb-10">
+      {/* Flash Sale Banner */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-10">
         <div
           suppressHydrationWarning
-          className={`rounded-3xl p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${t.surface}`}
+          className={`rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surface}`}
         >
-          <div className="flex items-start sm:items-center gap-3.5">
+          <div className="flex items-start sm:items-center gap-3">
             <div
               suppressHydrationWarning
-              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                 isLight
-                  ? "bg-[#0D0D10] text-white"
-                  : "bg-gradient-to-br from-zinc-100 to-zinc-400 text-zinc-950"
+                  ? "bg-zinc-900 text-white"
+                  : "bg-gradient-to-br from-zinc-200 to-zinc-400 text-zinc-950"
               }`}
             >
               <Flame className="w-5 h-5" />
@@ -3102,9 +2830,9 @@ export default function HomeStore() {
               <div className="flex items-center gap-2 flex-wrap">
                 <span
                   suppressHydrationWarning
-                  className={`text-[10px] font-extrabold uppercase tracking-[0.18em] px-2.5 py-0.5 rounded-full ${
+                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full ${
                     isLight
-                      ? "bg-[#0D0D10] text-white"
+                      ? "bg-zinc-900 text-white"
                       : "bg-zinc-200 text-zinc-950"
                   }`}
                 >
@@ -3113,113 +2841,84 @@ export default function HomeStore() {
                 <span suppressHydrationWarning className={`text-xs ${t.mutedText}`}>
                   {isMounted
                     ? lang === "bn"
-                      ? `${flashSaleCount}টি প্রোডাক্টে বিশেষ ছাড় চলছে`
-                      : `${flashSaleCount} curated items on limited-time offer`
-                    : "Limited-time offers available"}
+                      ? `${flashSaleCount}টি ডিসকাউন্টেড প্রোডাক্ট রয়েছে`
+                      : `${flashSaleCount} discounted items available`
+                    : "0 discounted items available"}
                 </span>
               </div>
               <h2
                 suppressHydrationWarning
-                className={`text-sm sm:text-lg font-bold mt-1 ${t.titleText}`}
+                className={`text-sm sm:text-lg font-bold mt-0.5 ${t.titleText}`}
               >
                 {isMounted && lang === "bn"
-                  ? "ফ্যাশন, ফুটওয়্যার, বিউটি ও স্মার্ট গ্যাজেটে এক্সক্লুসিভ ডিসকাউন্ট"
-                  : "Exclusive Markdowns Across Luxury Fashion, Footwear & Smart Tech"}
+                  ? "বিশেষ ছাড়ে ফ্যাশন, ফুটওয়্যার, বিউটি, গ্যাজেটস ও মোবাইল অ্যাক্সেসরিজ অফার"
+                  : "Special Discounts on Fashion, Footwear, Beauty, Gadgets & Mobile Accessories"}
               </h2>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3">
-            {/* Live Countdown Boxes */}
-            <div className="flex items-center gap-1.5 font-mono">
-              <Clock className={`w-4 h-4 mr-1 ${t.mutedText}`} />
-              {[
-                { val: countdown.hours, label: "HRS" },
-                { val: countdown.minutes, label: "MIN" },
-                { val: countdown.seconds, label: "SEC" },
-              ].map((unit, i) => (
-                <React.Fragment key={unit.label}>
-                  <div
-                    className={`px-2.5 py-1 rounded-xl text-center min-w-[44px] ${t.surfaceAlt}`}
-                  >
-                    <span className={`text-xs sm:text-sm font-black block ${t.titleText}`}>
-                      {unit.val}
-                    </span>
-                    <span className={`text-[8px] tracking-widest block ${t.mutedText}`}>
-                      {unit.label}
-                    </span>
-                  </div>
-                  {i < 2 && (
-                    <span className={`font-bold text-xs ${t.mutedText}`}>:</span>
-                  )}
-                </React.Fragment>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              suppressHydrationWarning
-              onClick={() => {
-                const nextFlash = !flashSaleOnly;
-                setFlashSaleOnly(nextFlash);
-                if (nextFlash) {
-                  setShowWishlistOnly(false);
-                  setSortBy("discount");
-                  const el = document.getElementById("catalog-section");
-                  if (el) el.scrollIntoView({ behavior: "smooth" });
-                }
-              }}
-              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer shrink-0 ${
-                isMounted && flashSaleOnly ? t.chipActive : t.silverCta
-              }`}
-            >
-              {isMounted && flashSaleOnly
-                ? lang === "bn"
-                  ? "সব প্রোডাক্ট দেখুন"
-                  : "Show All Products"
-                : isMounted && lang === "bn"
-                ? "অফার দেখুন"
-                : "Shop Flash Deals"}
-            </button>
-          </div>
+          <button
+            type="button"
+            suppressHydrationWarning
+            onClick={() => {
+              const nextFlash = !flashSaleOnly;
+              setFlashSaleOnly(nextFlash);
+              if (nextFlash) {
+                setShowWishlistOnly(false);
+                setSortBy("discount");
+                const el = document.getElementById("catalog-section");
+                if (el) el.scrollIntoView({ behavior: "smooth" });
+              }
+            }}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer shrink-0 ${
+              isMounted && flashSaleOnly ? t.chipActive : t.pillBtn
+            }`}
+          >
+            {isMounted && flashSaleOnly
+              ? lang === "bn"
+                ? "সব প্রোডাক্ট দেখুন"
+                : "Show All Products"
+              : isMounted && lang === "bn"
+              ? "অফার প্রোডাক্ট দেখুন"
+              : "View Offer Products"}
+          </button>
         </div>
       </section>
 
-      {/* Featured Categories */}
+      {/* Attractive Category Cards */}
       <section
         id="categories-section"
-        className="max-w-7xl mx-auto px-3 sm:px-6 pb-12"
+        className="max-w-7xl mx-auto px-3 sm:px-4 pb-12"
       >
-        <div className="flex items-end justify-between mb-6">
+        <div className="flex items-center justify-between mb-5">
           <div>
             <p
-              className={`text-[10px] font-bold uppercase tracking-[0.24em] ${t.mutedText}`}
+              className={`text-[11px] font-bold uppercase tracking-widest ${t.mutedText}`}
             >
-              {BRAND_NAME} DEPARTMENTS
+              {BRAND_NAME} Collections
             </p>
             <h2
               suppressHydrationWarning
-              className={`text-xl sm:text-3xl font-serif font-bold tracking-tight mt-0.5 ${t.titleText}`}
+              className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
             >
               {isMounted && lang === "bn"
                 ? "ক্যাটাগরি অনুযায়ী কিনুন"
-                : "Curated Departments"}
+                : "Shop by Category"}
             </h2>
           </div>
           <button
             type="button"
             suppressHydrationWarning
             onClick={() => jumpToCatalog({ cat: "all", sub: "all" })}
-            className={`text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1 ${t.bodyText} ${
+            className={`text-xs sm:text-sm font-semibold cursor-pointer ${t.bodyText} ${
               isLight ? "hover:text-zinc-950" : "hover:text-white"
             }`}
           >
-            <span>{isMounted && lang === "bn" ? "সব দেখুন" : "View All"}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            {isMounted && lang === "bn" ? "সব দেখুন →" : "View All →"}
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
           {FEATURED_CATEGORIES.map((catItem) => {
             const count = isMounted
               ? products.filter(
@@ -3242,7 +2941,7 @@ export default function HomeStore() {
                     sub: isSelected ? "all" : catItem.subFilter,
                   })
                 }
-                className={`group text-left rounded-2xl overflow-hidden transition-all duration-300 cursor-pointer ${
+                className={`group text-left rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer ${
                   t.surface
                 } ${
                   isSelected
@@ -3250,20 +2949,19 @@ export default function HomeStore() {
                       ? "border-zinc-900 ring-2 ring-zinc-900/20"
                       : "border-zinc-200 ring-2 ring-zinc-300/40"
                     : isLight
-                    ? "hover:border-zinc-400 hover:-translate-y-1"
-                    : "hover:border-zinc-500 hover:-translate-y-1"
+                    ? "hover:border-zinc-400 hover:-translate-y-0.5"
+                    : "hover:border-zinc-500 hover:-translate-y-0.5"
                 }`}
               >
-                <div className="relative h-32 sm:h-40 w-full bg-zinc-200 dark:bg-zinc-900 overflow-hidden">
+                <div className="relative h-28 sm:h-32 w-full bg-zinc-200 dark:bg-zinc-900 overflow-hidden">
                   <img
                     src={catItem.image}
                     alt={catItem.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                    className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent opacity-60" />
                   <span
                     suppressHydrationWarning
-                    className={`absolute top-2.5 right-2.5 z-10 text-[10px] font-bold px-2.5 py-0.5 rounded-full backdrop-blur-md ${
+                    className={`absolute top-2.5 right-2.5 z-10 text-[10px] font-bold px-2.5 py-0.5 rounded-full backdrop-blur-xs ${
                       isLight
                         ? "bg-white/90 text-zinc-900 border border-zinc-200"
                         : "bg-black/80 text-zinc-100 border border-zinc-700"
@@ -3272,7 +2970,7 @@ export default function HomeStore() {
                     {count} {isMounted && lang === "bn" ? "আইটেম" : "Items"}
                   </span>
                 </div>
-                <div className="p-3.5 sm:p-4 flex items-center justify-between gap-2">
+                <div className="p-3 sm:p-3.5 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p
                       suppressHydrationWarning
@@ -3294,20 +2992,20 @@ export default function HomeStore() {
         </div>
       </section>
 
-      {/* Main Product Catalog Section */}
+      {/* Enhanced Product Cards + Catalog Controls */}
       <section
         id="catalog-section"
-        className="max-w-7xl mx-auto px-3 sm:px-6 pb-14"
+        className="max-w-7xl mx-auto px-3 sm:px-4 pb-14"
       >
         <div
           suppressHydrationWarning
-          className={`rounded-3xl p-4 sm:p-6 mb-7 space-y-4 ${t.surface}`}
+          className={`rounded-3xl p-3.5 sm:p-6 mb-7 space-y-3.5 ${t.surface}`}
         >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3.5">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <h2
                 suppressHydrationWarning
-                className={`text-lg sm:text-2xl font-serif font-bold tracking-tight mr-2 ${t.titleText}`}
+                className={`text-lg sm:text-2xl font-bold tracking-tight mr-1.5 ${t.titleText}`}
               >
                 {isMounted && showWishlistOnly
                   ? lang === "bn"
@@ -3320,8 +3018,8 @@ export default function HomeStore() {
                   : isMounted && selectedSubCategory !== "all"
                   ? catLabelText(selectedSubCategory)
                   : isMounted && lang === "bn"
-                  ? "সিগনেচার কালেকশন"
-                  : "Signature Collection"}
+                  ? "ফিচার্ড কালেকশন"
+                  : "Featured Collection"}
               </h2>
 
               <button
@@ -3372,14 +3070,14 @@ export default function HomeStore() {
               })}
             </div>
 
-            {/* Sort + Grid/List Controls */}
+            {/* Mobile-safe Sort + Grid/List row */}
             <div className="flex items-center justify-between sm:justify-end gap-2 w-full md:w-auto">
               <select
                 value={sortBy}
                 suppressHydrationWarning
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 aria-label="Sort products"
-                className={`flex-1 sm:flex-initial min-w-0 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium outline-none cursor-pointer ${t.input}`}
+                className={`flex-1 sm:flex-initial min-w-0 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium outline-none cursor-pointer ${t.input}`}
               >
                 <option value="featured">
                   {isMounted && lang === "bn"
@@ -3436,12 +3134,12 @@ export default function HomeStore() {
 
         {/* Products List / Grid */}
         {loadingProducts ? (
-          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-6">
-            {[1, 2, 3, 4, 5, 6].map((n) => (
+          <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
+            {[1, 2, 3, 4].map((n) => (
               <div
                 key={n}
                 suppressHydrationWarning
-                className={`rounded-3xl p-3.5 space-y-3 animate-pulse ${t.surface}`}
+                className={`rounded-3xl p-3 space-y-3 animate-pulse ${t.surface}`}
               >
                 <div
                   className={`aspect-square rounded-2xl ${
@@ -3469,7 +3167,7 @@ export default function HomeStore() {
         ) : filteredProducts.length === 0 ? (
           <div
             suppressHydrationWarning
-            className={`rounded-3xl p-12 text-center space-y-3 ${t.surface}`}
+            className={`rounded-3xl p-10 text-center space-y-3 ${t.surface}`}
           >
             <p
               suppressHydrationWarning
@@ -3491,7 +3189,7 @@ export default function HomeStore() {
                   setSearchQuery("");
                   jumpToCatalog();
                 }}
-                className={`text-xs font-extrabold px-5 py-2.5 rounded-xl cursor-pointer ${t.silverCta}`}
+                className={`text-xs font-extrabold px-4 py-2 rounded-xl cursor-pointer ${t.silverCta}`}
               >
                 {isMounted && lang === "bn"
                   ? "সব প্রোডাক্ট দেখুন"
@@ -3503,7 +3201,7 @@ export default function HomeStore() {
           <div
             className={
               viewMode === "grid"
-                ? "grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-6"
+                ? "grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6"
                 : "space-y-4"
             }
           >
@@ -3545,12 +3243,12 @@ export default function HomeStore() {
                   onMouseLeave={() => setHoveredProductId(null)}
                   className={
                     viewMode === "grid"
-                      ? `group flex flex-col justify-between rounded-2xl sm:rounded-3xl p-2.5 sm:p-3.5 transition-all duration-300 ${t.surface} ${
+                      ? `group flex flex-col justify-between rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 transition ${t.surface} ${
                           isLight
-                            ? "hover:border-zinc-400 hover:-translate-y-0.5"
-                            : "hover:border-zinc-600 hover:-translate-y-0.5"
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
                         }`
-                      : `group flex flex-col sm:flex-row items-center gap-5 rounded-3xl p-4 transition-all duration-300 ${t.surface} ${
+                      : `group flex flex-col sm:flex-row items-center gap-5 rounded-3xl p-4 transition ${t.surface} ${
                           isLight
                             ? "hover:border-zinc-400"
                             : "hover:border-zinc-600"
@@ -3563,7 +3261,7 @@ export default function HomeStore() {
                         ? `relative aspect-square rounded-xl sm:rounded-2xl overflow-hidden w-full ${
                             isLight ? "bg-zinc-100" : "bg-zinc-900"
                           }`
-                        : `relative w-full sm:w-48 aspect-square rounded-2xl overflow-hidden shrink-0 ${
+                        : `relative w-full sm:w-44 aspect-square rounded-2xl overflow-hidden shrink-0 ${
                             isLight ? "bg-zinc-100" : "bg-zinc-900"
                           }`
                     }
@@ -3577,18 +3275,18 @@ export default function HomeStore() {
                         key={`${product.id}-${activeImage}`}
                         src={activeImage}
                         alt={product.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       />
                     </Link>
 
-                    <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-10 flex flex-wrap items-center gap-1 sm:gap-1.5 max-w-[74%]">
+                    <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-10 flex flex-wrap items-center gap-1 sm:gap-1.5 max-w-[72%]">
                       {discountPct && (
                         <span
-                          className={`text-[10px] sm:text-[11px] font-extrabold px-2.5 py-0.5 sm:py-1 rounded-full ${
+                          className={`text-[10px] sm:text-[11px] font-extrabold px-2 py-0.5 sm:py-1 rounded-full ${
                             isFilteredCollectionView || product.flashSale?.enabled
                               ? "bg-rose-600 text-white"
                               : isLight
-                              ? "bg-[#0D0D10] text-white"
+                              ? "bg-zinc-900 text-white"
                               : "bg-zinc-200 text-zinc-950"
                           }`}
                         >
@@ -3596,7 +3294,7 @@ export default function HomeStore() {
                         </span>
                       )}
                       {product.badge && !isFilteredCollectionView && (
-                        <span className="bg-black/80 backdrop-blur-xs text-zinc-100 text-[10px] sm:text-[11px] font-semibold px-2.5 py-0.5 sm:py-1 rounded-full">
+                        <span className="bg-black/80 text-zinc-100 text-[11px] font-semibold px-2.5 py-1 rounded-full">
                           {product.badge}
                         </span>
                       )}
@@ -3607,7 +3305,7 @@ export default function HomeStore() {
                             isOutOfStock
                               ? "bg-rose-600 text-white"
                               : isLight
-                              ? "bg-white/95 text-zinc-900 border border-zinc-200"
+                              ? "bg-white/90 text-zinc-900 border border-zinc-200"
                               : "bg-zinc-900/90 text-zinc-200 border border-zinc-700"
                           }`}
                         >
@@ -3617,19 +3315,19 @@ export default function HomeStore() {
                               : "Out of Stock"
                             : isMounted && lang === "bn"
                             ? "স্টকে আছে"
-                            : "In Stock"}
+                            : "Stock Available"}
                         </span>
                       )}
                     </div>
 
-                    <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 flex flex-col gap-1.5 sm:gap-2">
+                    <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex flex-col gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         onClick={() => toggleWishlist(product)}
                         aria-label="Wishlist"
                         className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
                           isLight
-                            ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100 shadow-xs"
+                            ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100 shadow-2xs"
                             : "bg-zinc-900/95 border border-zinc-700 hover:bg-zinc-800"
                         }`}
                       >
@@ -3645,25 +3343,25 @@ export default function HomeStore() {
                       {!isFilteredCollectionView && (
                         <button
                           type="button"
-                          onClick={() => openQuickView(product)}
+                          onClick={() => setQuickViewProduct(product)}
                           aria-label="Quick View"
-                          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
+                          className={`w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
                             isLight
-                              ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100 shadow-xs"
+                              ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100"
                               : "bg-zinc-900/95 border border-zinc-700 hover:bg-zinc-800"
                           }`}
                         >
-                          <Eye className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${t.mutedText}`} />
+                          <Eye className={`w-4 h-4 ${t.mutedText}`} />
                         </button>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex-1 flex flex-col justify-between w-full pt-3 sm:pt-3.5 px-0.5 sm:px-1.5">
+                  <div className="flex-1 flex flex-col justify-between w-full pt-2.5 sm:pt-0 px-0.5 sm:px-2">
                     <div>
                       <div className="flex items-center justify-between gap-2">
                         <span
-                          className={`text-[10px] sm:text-[11px] font-bold uppercase tracking-widest truncate ${t.mutedText}`}
+                          className={`text-[10px] sm:text-[11px] font-bold uppercase tracking-wider truncate ${t.mutedText}`}
                         >
                           {catLabelText(product.subCategory)}
                         </span>
@@ -3686,7 +3384,7 @@ export default function HomeStore() {
                       <Link
                         href={`/products/${product.id}`}
                         onClick={rememberCurrentScroll}
-                        className={`font-bold text-xs sm:text-base lg:text-lg mt-1 leading-snug line-clamp-2 block transition ${t.titleText} ${
+                        className={`font-bold text-xs sm:text-base lg:text-lg mt-0.5 leading-snug line-clamp-2 block ${t.titleText} ${
                           isLight
                             ? "hover:text-zinc-600"
                             : "hover:text-zinc-300"
@@ -3695,7 +3393,7 @@ export default function HomeStore() {
                         {product.name}
                       </Link>
 
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-1">
                         <span
                           className={`text-sm sm:text-base font-extrabold ${
                             isFilteredCollectionView && isLight
@@ -3714,12 +3412,31 @@ export default function HomeStore() {
                         )}
                       </div>
 
+                      {isFilteredCollectionView && (
+                        <div className="mt-1.5 flex items-center justify-between text-[10px] sm:text-[11px]">
+                          <span className="font-semibold text-emerald-500">
+                            {isMounted && lang === "bn"
+                              ? "ক্যাশ অন ডেলিভারি"
+                              : "Cash on Delivery"}
+                          </span>
+                          <span className={t.mutedText}>
+                            {isOutOfStock
+                              ? isMounted && lang === "bn"
+                                ? "স্টক শেষ"
+                                : "Out of stock"
+                              : isMounted && lang === "bn"
+                              ? "২-৩ দিনে"
+                              : "In 2–3 days"}
+                          </span>
+                        </div>
+                      )}
+
                       {!isFilteredCollectionView &&
                         product.category === "fashion" &&
                         product.sizes &&
                         product.sizes.length > 0 && (
                           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                            <span className={`text-[11px] mr-0.5 ${t.mutedText}`}>
+                            <span className={`text-xs mr-1 ${t.mutedText}`}>
                               {isMounted && lang === "bn" ? "সাইজ:" : "Size:"}
                             </span>
                             {product.sizes.map((size) => (
@@ -3732,7 +3449,7 @@ export default function HomeStore() {
                                     [product.id]: size,
                                   })
                                 }
-                                className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                                   (selectedSizes[product.id] ||
                                     product.sizes?.[0]) === size
                                     ? t.chipActive
@@ -3748,7 +3465,7 @@ export default function HomeStore() {
                       {product.colors && product.colors.length > 0 && (
                         <div className="mt-2 flex flex-wrap items-center gap-1 sm:gap-1.5">
                           <span
-                            className={`text-[11px] mr-0.5 ${t.mutedText}`}
+                            className={`text-[11px] sm:text-xs mr-0.5 ${t.mutedText}`}
                           >
                             {isMounted && lang === "bn" ? "কালার:" : "Color:"}
                           </span>
@@ -3777,19 +3494,19 @@ export default function HomeStore() {
 
                       {!isFilteredCollectionView && product.specs && (
                         <p
-                          className={`mt-2.5 text-[11px] px-3 py-1.5 rounded-xl font-medium truncate ${t.surfaceAlt} ${t.mutedText}`}
+                          className={`mt-2 text-xs px-3 py-1.5 rounded-lg font-medium truncate ${t.surfaceAlt} ${t.mutedText}`}
                         >
                           {product.specs}
                         </p>
                       )}
                     </div>
 
-                    <div className="pt-3.5 sm:pt-4 flex items-center gap-1.5 sm:gap-2">
+                    <div className="pt-3 sm:pt-4 flex items-center gap-1.5 sm:gap-2">
                       <button
                         type="button"
                         disabled={isOutOfStock}
                         onClick={() => addToCart(product)}
-                        className={`flex-1 disabled:opacity-45 text-[11px] sm:text-xs font-extrabold py-2.5 px-3 sm:px-4 rounded-xl transition cursor-pointer disabled:cursor-not-allowed ${t.silverCta}`}
+                        className={`flex-1 disabled:opacity-45 text-[11px] sm:text-sm font-extrabold py-2 sm:py-2.5 px-2.5 sm:px-4 rounded-xl transition cursor-pointer disabled:cursor-not-allowed ${t.silverCta}`}
                       >
                         {isOutOfStock
                           ? isMounted && lang === "bn"
@@ -3797,13 +3514,13 @@ export default function HomeStore() {
                             : "Out of Stock"
                           : isMounted && lang === "bn"
                           ? "কার্টে যোগ করুন"
-                          : "Add to Bag"}
+                          : "Add to Cart"}
                       </button>
                       {!isFilteredCollectionView && (
                         <Link
                           href={`/products/${product.id}`}
                           onClick={rememberCurrentScroll}
-                          className={`text-xs font-semibold py-2.5 px-3.5 rounded-xl transition cursor-pointer text-center ${t.pillBtn}`}
+                          className={`text-xs sm:text-sm font-semibold py-2.5 px-3.5 rounded-xl transition cursor-pointer text-center ${t.pillBtn}`}
                         >
                           {isMounted && lang === "bn" ? "বিস্তারিত" : "Details"}
                         </Link>
@@ -3816,128 +3533,25 @@ export default function HomeStore() {
           </div>
         )}
 
-        {/* New Arrivals & Best Sellers Editorial Row */}
-        {products.length > 0 && (
-          <div className="mt-12 grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div
-              suppressHydrationWarning
-              className={`rounded-3xl p-5 sm:p-6 space-y-4 ${t.surface}`}
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className={`text-[10px] font-bold uppercase tracking-[0.2em] ${t.mutedText}`}>
-                    JUST LANDED
-                  </p>
-                  <h3 className={`text-lg font-serif font-bold ${t.titleText}`}>
-                    {isMounted && lang === "bn"
-                      ? "নিউ অ্যারাইভালস"
-                      : "New Arrivals"}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => jumpToCatalog({ sort: "featured" })}
-                  className={`text-xs font-semibold hover:underline cursor-pointer ${t.bodyText}`}
-                >
-                  {isMounted && lang === "bn" ? "সব দেখুন →" : "Explore →"}
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                {spotlightCollections.newArrivals.slice(0, 2).map((item) => (
-                  <Link
-                    key={`na-${item.id}`}
-                    href={`/products/${item.id}`}
-                    onClick={rememberCurrentScroll}
-                    className={`p-2.5 rounded-2xl flex items-center gap-3 transition ${t.surfaceAlt} hover:opacity-90`}
-                  >
-                    <img
-                      src={item.image}
-                      alt={item.name}
-                      className="w-14 h-14 rounded-xl object-cover shrink-0 bg-zinc-800"
-                    />
-                    <div className="min-w-0">
-                      <p className={`text-xs font-bold truncate ${t.titleText}`}>
-                        {item.name}
-                      </p>
-                      <p className={`text-xs font-extrabold mt-0.5 ${t.bodyText}`}>
-                        ৳{item.price}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-
-            <div
-              suppressHydrationWarning
-              className={`rounded-3xl p-5 sm:p-6 space-y-4 ${t.surface}`}
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className={`text-[10px] font-bold uppercase tracking-[0.2em] ${t.mutedText}`}>
-                    MOST COVETED
-                  </p>
-                  <h3 className={`text-lg font-serif font-bold ${t.titleText}`}>
-                    {isMounted && lang === "bn"
-                      ? "বেস্ট সেলিং"
-                      : "Best Sellers"}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => jumpToCatalog({ sort: "discount" })}
-                  className={`text-xs font-semibold hover:underline cursor-pointer ${t.bodyText}`}
-                >
-                  {isMounted && lang === "bn" ? "সব দেখুন →" : "Explore →"}
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                {spotlightCollections.bestSellers.slice(0, 2).map((item) => (
-                  <Link
-                    key={`bs-${item.id}`}
-                    href={`/products/${item.id}`}
-                    onClick={rememberCurrentScroll}
-                    className={`p-2.5 rounded-2xl flex items-center gap-3 transition ${t.surfaceAlt} hover:opacity-90`}
-                  >
-                    <img
-                      src={item.image}
-                      alt={item.name}
-                      className="w-14 h-14 rounded-xl object-cover shrink-0 bg-zinc-800"
-                    />
-                    <div className="min-w-0">
-                      <p className={`text-xs font-bold truncate ${t.titleText}`}>
-                        {item.name}
-                      </p>
-                      <p className={`text-xs font-extrabold mt-0.5 ${t.bodyText}`}>
-                        ৳{item.price}
-                      </p>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Related Products Strip */}
         {relatedProducts.length > 0 && (
           <div
             suppressHydrationWarning
-            className={`mt-6 rounded-3xl p-5 sm:p-6 space-y-4 ${t.surface}`}
+            className={`mt-10 rounded-3xl p-5 sm:p-6 space-y-4 ${t.surface}`}
           >
             <div className="flex items-center justify-between">
               <h3
                 suppressHydrationWarning
-                className={`text-base sm:text-lg font-serif font-bold ${t.titleText}`}
+                className={`text-base sm:text-lg font-bold ${t.titleText}`}
               >
                 {isMounted && lang === "bn"
                   ? "রিলেটেড প্রোডাক্টস"
-                  : "Curated For You"}
+                  : "Related Products"}
               </h3>
               <span suppressHydrationWarning className={`text-xs ${t.mutedText}`}>
                 {isMounted && lang === "bn"
                   ? "আপনার জন্য বাছাইকৃত"
-                  : "Selected pieces"}
+                  : "Curated picks"}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -3974,86 +3588,54 @@ export default function HomeStore() {
         )}
       </section>
 
-      {/* Brand Story & Dual Category Showcase Banner */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-6 pb-12">
+      {/* Promotional Banner */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-12">
         <div
           suppressHydrationWarning
-          className={`rounded-3xl p-6 sm:p-10 lg:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center ${t.surface}`}
+          className={`rounded-3xl p-6 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 ${t.surface}`}
         >
-          <div className="lg:col-span-7 space-y-3">
-            <p
-              className={`text-[10px] font-bold uppercase tracking-[0.26em] ${t.mutedText}`}
-            >
-              THE {BRAND_NAME} PHILOSOPHY
-            </p>
+          <div className="space-y-2 max-w-xl">
             <h3
               suppressHydrationWarning
-              className={`text-2xl sm:text-3xl lg:text-4xl font-serif font-bold leading-tight ${t.titleText}`}
+              className={`text-2xl sm:text-3xl font-bold ${t.titleText}`}
             >
               {isMounted && lang === "bn"
-                ? "দৈনন্দিন জীবনযাত্রায় আভিজাত্য ও আধুনিক প্রযুক্তির সমন্বয়"
-                : "Where Tailored Aesthetics Meet Next-Generation Hardware."}
+                ? "আপনার স্টাইল, ফুটওয়্যার, বিউটি ও স্মার্ট টেক আপগ্রেড করুন"
+                : "Upgrade Your Style, Footwear, Beauty & Tech"}
             </h3>
-            <p
-              suppressHydrationWarning
-              className={`text-xs sm:text-sm leading-relaxed max-w-2xl ${t.mutedText}`}
-            >
+            <p suppressHydrationWarning className={`text-sm ${t.mutedText}`}>
               {isMounted && lang === "bn"
-                ? `${BRAND_NAME} বিশ্বাস করে আপনার পোশাক ও প্রতিদিনের গ্যাজেট—দুটোই হওয়া উচিত দীর্ঘস্থায়ী, রুচিশীল এবং নির্ভুল। ময়মনসিংহ থেকে সারা বাংলাদেশে আমরা পৌঁছে দিচ্ছি বাছাইকৃত ফ্যাশন ও টেক পণ্য।`
-                : `${BRAND_NAME} was built around a singular standard: your wardrobe and your daily tech should share the same architectural minimalism, tactile quality, and reliability—delivered straight to your door across Bangladesh.`}
+                ? "পার্সেল হাতে পেয়ে চেক করে মূল্য পরিশোধ করার সুবিধাসহ দ্রুত হোম ডেলিভারি।"
+                : "Fast doorstep delivery across Bangladesh with COD, bKash, Nagad & Rocket."}
             </p>
           </div>
-
-          <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col gap-3">
-            <button
-              type="button"
-              suppressHydrationWarning
-              onClick={() => jumpToCatalog({ sort: "discount" })}
-              className={`w-full text-sm font-extrabold px-6 py-3.5 rounded-2xl transition cursor-pointer text-center ${t.silverCta}`}
-            >
-              {isMounted && lang === "bn"
-                ? "সিজনাল অফার দেখুন"
-                : "Explore Seasonal Offers"}
-            </button>
-            <Link
-              href="/track-order"
-              onClick={rememberCurrentScroll}
-              className={`w-full text-sm font-bold px-6 py-3.5 rounded-2xl transition text-center ${t.pillBtn}`}
-            >
-              {isMounted && lang === "bn"
-                ? "লাইভ অর্ডার ট্র্যাক করুন"
-                : "Track Live Shipment"}
-            </Link>
-          </div>
+          <button
+            type="button"
+            suppressHydrationWarning
+            onClick={() => jumpToCatalog({ sort: "discount" })}
+            className={`text-sm font-extrabold px-6 py-3 rounded-xl shrink-0 transition cursor-pointer ${t.silverCta}`}
+          >
+            {isMounted && lang === "bn" ? "অফার দেখুন" : "Explore Deals"}
+          </button>
         </div>
       </section>
 
-      {/* Why Choose MAVÉRON */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-6 pb-12">
-        <div className="mb-6">
-          <p
-            className={`text-[10px] font-bold uppercase tracking-[0.24em] ${t.mutedText}`}
-          >
-            CLIENT ASSURANCE
-          </p>
-          <h2
-            suppressHydrationWarning
-            className={`text-xl sm:text-2xl font-serif font-bold tracking-tight mt-0.5 ${t.titleText}`}
-          >
-            {isMounted && lang === "bn"
-              ? `কেন ${BRAND_NAME} বেছে নেবেন`
-              : `The ${BRAND_NAME} Standard`}
-          </h2>
-        </div>
-
+      {/* Why Choose Us */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-12">
+        <h2
+          suppressHydrationWarning
+          className={`text-xl sm:text-2xl font-bold tracking-tight mb-5 ${t.titleText}`}
+        >
+          {isMounted && lang === "bn"
+            ? `কেন ${BRAND_NAME} বেছে নেবেন`
+            : `Why Choose ${BRAND_NAME}`}
+        </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div
             suppressHydrationWarning
-            className={`p-6 rounded-3xl flex items-start gap-4 ${t.surface}`}
+            className={`p-5 rounded-2xl flex items-start gap-3.5 ${t.surface}`}
           >
-            <div className={`p-3 rounded-2xl shrink-0 ${t.surfaceAlt}`}>
-              <ShieldCheck className={`w-5 h-5 ${t.titleText}`} />
-            </div>
+            <ShieldCheck className={`w-6 h-6 shrink-0 mt-0.5 ${t.titleText}`} />
             <div>
               <h4
                 suppressHydrationWarning
@@ -4061,26 +3643,24 @@ export default function HomeStore() {
               >
                 {isMounted && lang === "bn"
                   ? "১০০% অরিজিনাল ও যাচাইকৃত পণ্য"
-                  : "100% Authentic & Inspected"}
+                  : "100% Authentic Products"}
               </h4>
               <p
                 suppressHydrationWarning
-                className={`text-xs mt-1.5 leading-relaxed ${t.mutedText}`}
+                className={`text-xs mt-1 ${t.mutedText}`}
               >
                 {isMounted && lang === "bn"
                   ? "মান যাচাইকৃত ফ্যাশন, ফুটওয়্যার, বিউটি, গ্যাজেট ও মোবাইল অ্যাক্সেসরিজ।"
-                  : "Every garment, sneaker, serum, and smart device passes multi-point quality inspection."}
+                  : "Verified Men's & Women's Fashion, Footwear, Beauty, Gadgets & Mobile Accessories."}
               </p>
             </div>
           </div>
 
           <div
             suppressHydrationWarning
-            className={`p-6 rounded-3xl flex items-start gap-4 ${t.surface}`}
+            className={`p-5 rounded-2xl flex items-start gap-3.5 ${t.surface}`}
           >
-            <div className={`p-3 rounded-2xl shrink-0 ${t.surfaceAlt}`}>
-              <Truck className={`w-5 h-5 ${t.titleText}`} />
-            </div>
+            <Truck className={`w-6 h-6 shrink-0 mt-0.5 ${t.titleText}`} />
             <div>
               <h4
                 suppressHydrationWarning
@@ -4088,26 +3668,24 @@ export default function HomeStore() {
               >
                 {isMounted && lang === "bn"
                   ? "সারা দেশে ক্যাশ অন ডেলিভারি"
-                  : "Nationwide Dispatch"}
+                  : "Nationwide Cash on Delivery"}
               </h4>
               <p
                 suppressHydrationWarning
-                className={`text-xs mt-1.5 leading-relaxed ${t.mutedText}`}
+                className={`text-xs mt-1 ${t.mutedText}`}
               >
                 {isMounted && lang === "bn"
                   ? "ময়মনসিংহ থেকে সারা বাংলাদেশে নির্ভরযোগ্য কুরিয়ার ডেলিভারি সুবিধা।"
-                  : "Express courier dispatch from Mymensingh to all 64 districts with transparent tracking."}
+                  : "Reliable courier dispatch from Mymensingh to every district in Bangladesh."}
               </p>
             </div>
           </div>
 
           <div
             suppressHydrationWarning
-            className={`p-6 rounded-3xl flex items-start gap-4 ${t.surface}`}
+            className={`p-5 rounded-2xl flex items-start gap-3.5 ${t.surface}`}
           >
-            <div className={`p-3 rounded-2xl shrink-0 ${t.surfaceAlt}`}>
-              <Sparkles className={`w-5 h-5 ${t.titleText}`} />
-            </div>
+            <Sparkles className={`w-6 h-6 shrink-0 mt-0.5 ${t.titleText}`} />
             <div>
               <h4
                 suppressHydrationWarning
@@ -4115,44 +3693,37 @@ export default function HomeStore() {
               >
                 {isMounted && lang === "bn"
                   ? "ওপেন পার্সেল চেক ও এক্সচেঞ্জ"
-                  : "Open-Parcel Check & Exchange"}
+                  : "Open Parcel Check & Easy Exchange"}
               </h4>
               <p
                 suppressHydrationWarning
-                className={`text-xs mt-1.5 leading-relaxed ${t.mutedText}`}
+                className={`text-xs mt-1 ${t.mutedText}`}
               >
                 {isMounted && lang === "bn"
                   ? "ডেলিভারি রাইডারের সামনে পার্সেল দেখে বুঝে নেওয়ার সুবিধা।"
-                  : "Inspect your parcel upon arrival with hassle-free size and variant exchange support."}
+                  : "Quick doorstep delivery with parcel inspection and easy size exchange."}
               </p>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Authentic Customer Reviews */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-6 pb-12">
+      {/* Real Customer Reviews Only (Approved only) */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-12">
         <div
           suppressHydrationWarning
           className={`rounded-3xl p-5 sm:p-8 space-y-6 ${t.surface}`}
         >
           <div className="flex items-center justify-between">
-            <div>
-              <p
-                className={`text-[10px] font-bold uppercase tracking-[0.24em] ${t.mutedText}`}
-              >
-                VERIFIED FEEDBACK
-              </p>
-              <h2
-                suppressHydrationWarning
-                className={`text-xl sm:text-2xl font-serif font-bold mt-0.5 ${t.titleText}`}
-              >
-                {isMounted && lang === "bn"
-                  ? "কাস্টমার রিভিউ"
-                  : "Client Impressions"}
-              </h2>
-            </div>
-            <span suppressHydrationWarning className={`text-xs font-semibold ${t.mutedText}`}>
+            <h2
+              suppressHydrationWarning
+              className={`text-xl font-bold ${t.titleText}`}
+            >
+              {isMounted && lang === "bn"
+                ? "কাস্টমার রিভিউ"
+                : "Customer Reviews"}
+            </h2>
+            <span suppressHydrationWarning className={`text-xs ${t.mutedText}`}>
               {isMounted
                 ? `${reviews.length} ${
                     lang === "bn"
@@ -4176,13 +3747,13 @@ export default function HomeStore() {
                 }
                 value={reviewName}
                 onChange={(e) => setReviewName(e.target.value)}
-                className={`sm:col-span-3 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
+                className={`sm:col-span-3 rounded-xl px-3.5 py-2 text-xs sm:text-sm outline-none ${t.input}`}
               />
               <select
                 value={reviewRating}
                 onChange={(e) => setReviewRating(Number(e.target.value))}
                 aria-label="Rating"
-                className={`sm:col-span-2 rounded-xl px-3 py-2.5 text-xs sm:text-sm outline-none cursor-pointer ${t.input}`}
+                className={`sm:col-span-2 rounded-xl px-3 py-2 text-xs sm:text-sm outline-none cursor-pointer ${t.input}`}
               >
                 <option value={5}>5 ★</option>
                 <option value={4}>4 ★</option>
@@ -4196,16 +3767,16 @@ export default function HomeStore() {
                 placeholder={
                   isMounted && lang === "bn"
                     ? "রিসিভ করা প্রোডাক্ট নিয়ে আপনার মতামত লিখুন... *"
-                    : "Share your experience with your received product... *"
+                    : "Write your review about the received product... *"
                 }
                 value={reviewText}
                 onChange={(e) => setReviewText(e.target.value)}
-                className={`sm:col-span-5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
+                className={`sm:col-span-5 rounded-xl px-3.5 py-2 text-xs sm:text-sm outline-none ${t.input}`}
               />
               <button
                 type="submit"
                 disabled={uploadingReviewPhoto}
-                className={`sm:col-span-2 disabled:opacity-50 text-xs sm:text-sm font-extrabold py-2.5 px-4 rounded-xl transition cursor-pointer ${t.silverCta}`}
+                className={`sm:col-span-2 disabled:opacity-50 text-xs sm:text-sm font-extrabold py-2 px-4 rounded-xl transition cursor-pointer ${t.silverCta}`}
               >
                 {uploadingReviewPhoto
                   ? isMounted && lang === "bn"
@@ -4213,7 +3784,7 @@ export default function HomeStore() {
                     : "Uploading..."
                   : isMounted && lang === "bn"
                   ? "রিভিউ দিন"
-                  : "Post Review"}
+                  : "Post"}
               </button>
             </div>
 
@@ -4229,7 +3800,7 @@ export default function HomeStore() {
                       : "Uploading photo..."
                     : isMounted && lang === "bn"
                     ? "প্রোডাক্টের ছবি তুলুন / যোগ করুন"
-                    : "Attach Product Photo"}
+                    : "Take / Add Product Photo"}
                 </span>
                 <input
                   type="file"
@@ -4271,10 +3842,10 @@ export default function HomeStore() {
             <p className={`text-xs sm:text-sm py-4 ${t.mutedText}`}>
               {isMounted && lang === "bn"
                 ? "এখনো কোনো অনুমোদিত রিভিউ নেই। পণ্য রিসিভ করার পর প্রথম রিভিউ ও ছবি দিন।"
-                : "No approved reviews yet. Share the first verified photo review of your received order."}
+                : "No approved reviews yet. Be the first to post a review with a photo of your received product."}
             </p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {reviews.map((rev) => (
                 <div
                   key={rev.id}
@@ -4313,24 +3884,19 @@ export default function HomeStore() {
       </section>
 
       {/* Newsletter Subscription */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-6 pb-14">
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-14">
         <div
           suppressHydrationWarning
-          className={`rounded-3xl p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 ${t.surface}`}
+          className={`rounded-3xl p-5 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 ${t.surface}`}
         >
           <div className="space-y-1 max-w-md">
-            <p
-              className={`text-[10px] font-bold uppercase tracking-[0.24em] ${t.mutedText}`}
-            >
-              PRIVATE ACCESS
-            </p>
             <h3
               suppressHydrationWarning
-              className={`text-lg sm:text-xl font-serif font-bold ${t.titleText}`}
+              className={`text-lg sm:text-xl font-bold ${t.titleText}`}
             >
               {isMounted && lang === "bn"
                 ? `নতুন কালেকশন ও অফারের আপডেট পান (${BRAND_NAME})`
-                : `Join the ${BRAND_NAME} Inner Circle`}
+                : `Stay Updated with ${BRAND_NAME}`}
             </h3>
             <p
               suppressHydrationWarning
@@ -4338,7 +3904,7 @@ export default function HomeStore() {
             >
               {isMounted && lang === "bn"
                 ? "নতুন ফ্যাশন, ফুটওয়্যার, বিউটি ও গ্যাজেট অফারের খবর সবার আগে পেতে ইমেইল দিন।"
-                : "Receive early access to limited fashion drops, flagship tech releases, and private offers."}
+                : "Get notified about new fashion, footwear, beauty, gadgets, and mobile accessories offers."}
             </p>
           </div>
 
@@ -4356,11 +3922,11 @@ export default function HomeStore() {
                   ? "আপনার ইমেইল লিখুন"
                   : "Enter your email address"
               }
-              className={`rounded-xl px-4 py-3 text-sm outline-none sm:w-72 ${t.input}`}
+              className={`rounded-xl px-4 py-2.5 text-sm outline-none sm:w-64 ${t.input}`}
             />
             <button
               type="submit"
-              className={`text-sm font-extrabold px-6 py-3 rounded-xl transition cursor-pointer ${t.silverCta}`}
+              className={`text-sm font-extrabold px-5 py-2.5 rounded-xl transition cursor-pointer ${t.silverCta}`}
             >
               {isMounted && lang === "bn" ? "সাবস্ক্রাইব" : "Subscribe"}
             </button>
@@ -4373,14 +3939,14 @@ export default function HomeStore() {
         )}
       </section>
 
-      {/* Luxury Footer */}
+      {/* Professional Footer */}
       <footer
         id="footer-section"
         suppressHydrationWarning
-        className={`pt-14 pb-10 ${t.footerBg}`}
+        className={`pt-12 pb-8 ${t.footerBg}`}
       >
         <div
-          className={`max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 pb-10 border-b ${
+          className={`max-w-7xl mx-auto px-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 pb-10 border-b ${
             isLight ? "border-zinc-200" : "border-zinc-800"
           }`}
         >
@@ -4394,26 +3960,19 @@ export default function HomeStore() {
                   (e.currentTarget as HTMLImageElement).style.display = "none";
                 }}
               />
-              <div>
-                <h3
-                  className={`font-serif font-bold text-lg tracking-[0.2em] leading-none ${t.titleText}`}
-                >
-                  {BRAND_NAME}
-                </h3>
-                <p
-                  className={`text-[9px] tracking-[0.24em] uppercase mt-1 ${t.mutedText}`}
-                >
-                  {BRAND_TAGLINE}
-                </p>
-              </div>
+              <h3
+                className={`font-black text-lg tracking-wider leading-none ${t.titleText}`}
+              >
+                {BRAND_NAME}
+              </h3>
             </div>
             <p
               suppressHydrationWarning
               className={`text-xs leading-relaxed ${t.mutedText}`}
             >
               {isMounted && lang === "bn"
-                ? `${BRAND_NAME}—মেনস ও উইমেনস ফ্যাশন, ফুটওয়্যার, গ্যাজেটস, বিউটি প্রোডাক্টস এবং মোবাইল অ্যাক্সেসরিজের প্রিমিয়াম অনলাইন স্টোর।`
-                : `${BRAND_NAME} curates contemporary fashion, footwear, beauty essentials, and precision gadgets with nationwide delivery across Bangladesh.`}
+                ? `${BRAND_NAME}—মেনস ও উইমেনস ফ্যাশন, ফুটওয়্যার, গ্যাজেটস, বিউটি প্রোডাক্টস এবং মোবাইল অ্যাক্সেসরিজের অনলাইন স্টোর।`
+                : `${BRAND_NAME} online store serving Men's Fashion, Women's Fashion, Men's Footwear, Women's Footwear, Gadgets, Beauty Products, and Mobile Accessories.`}
             </p>
           </div>
 
@@ -4422,7 +3981,7 @@ export default function HomeStore() {
               suppressHydrationWarning
               className={`font-bold text-sm ${t.titleText}`}
             >
-              {isMounted && lang === "bn" ? "ক্যাটাগরি" : "Departments"}
+              {isMounted && lang === "bn" ? "ক্যাটাগরি" : "Categories"}
             </h4>
             <ul className={`space-y-2 ${t.mutedText}`}>
               {STORE_CATEGORIES.map((catName) => (
@@ -4448,13 +4007,13 @@ export default function HomeStore() {
             >
               {isMounted && lang === "bn"
                 ? "পলিসি ও সাপোর্ট"
-                : "Client Services"}
+                : "Policies & Support"}
             </h4>
             <ul className={`space-y-2 ${t.mutedText}`}>
               <li suppressHydrationWarning>
                 {isMounted && lang === "bn"
                   ? `ময়মনসিংহের ভেতরে ৳${deliveryConfig.insideMymensingh} / বাইরে ৳${deliveryConfig.outsideMymensingh}`
-                  : `Inside Mymensingh ৳${deliveryConfig.insideMymensingh} / Outside ৳${deliveryConfig.outsideMymensingh}`}
+                  : `Inside Mymensingh ৳${deliveryConfig.insideMymensingh} / Outside Mymensingh ৳${deliveryConfig.outsideMymensingh}`}
               </li>
               <li>
                 <Link
@@ -4501,7 +4060,7 @@ export default function HomeStore() {
               suppressHydrationWarning
               className={`font-bold text-sm ${t.titleText}`}
             >
-              {isMounted && lang === "bn" ? "যোগাযোগ" : "Concierge"}
+              {isMounted && lang === "bn" ? "যোগাযোগ" : "Contact"}
             </h4>
             <ul className={`space-y-2 ${t.mutedText}`}>
               <li className="flex items-center gap-2">
@@ -4517,7 +4076,7 @@ export default function HomeStore() {
                   className="hover:underline inline-flex items-center gap-1.5 text-emerald-500 font-medium"
                 >
                   <MessageCircle className="w-4 h-4" />
-                  <span>WhatsApp Concierge</span>
+                  <span>WhatsApp Chat</span>
                 </a>
               </li>
               <li className="flex items-center gap-2">
@@ -4536,7 +4095,7 @@ export default function HomeStore() {
         </div>
 
         <div
-          className={`max-w-7xl mx-auto px-4 sm:px-6 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs ${t.mutedText}`}
+          className={`max-w-7xl mx-auto px-4 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs ${t.mutedText}`}
         >
           <p>© 2026 {BRAND_NAME}. All rights reserved.</p>
           <p>{SUPPORT_EMAIL}</p>
@@ -4544,7 +4103,7 @@ export default function HomeStore() {
       </footer>
 
       {/* Floating WhatsApp Icon & Scroll-to-Top */}
-      <div className="fixed bottom-24 lg:bottom-8 right-4 sm:right-6 z-40 flex flex-col gap-2.5">
+      <div className="fixed bottom-24 right-4 sm:right-6 z-40 flex flex-col gap-2.5">
         {isMounted && showScrollTop && (
           <button
             type="button"
@@ -4566,10 +4125,10 @@ export default function HomeStore() {
         </a>
       </div>
 
-      {/* Floating Bottom Navigation Bar (Mobile / Tablet) */}
+      {/* Floating Bottom Navigation Bar */}
       <nav
         suppressHydrationWarning
-        className={`lg:hidden fixed bottom-3 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-xl z-40 rounded-full px-2 sm:px-3 py-1.5 ${t.navBg}`}
+        className={`fixed bottom-3 left-1/2 -translate-x-1/2 w-[calc(100%-1.5rem)] max-w-xl z-40 rounded-full px-2 sm:px-3 py-1.5 ${t.navBg}`}
       >
         <div className="grid grid-cols-5 items-center text-[11px] sm:text-xs font-semibold">
           <button
@@ -4584,7 +4143,7 @@ export default function HomeStore() {
               className={`w-9 h-7 rounded-full flex items-center justify-center transition ${
                 activeBottomTab === "home"
                   ? isLight
-                    ? "bg-[#0D0D10] text-white"
+                    ? "bg-[#18181B] text-white"
                     : "bg-white text-zinc-950"
                   : t.mutedText
               }`}
@@ -4615,7 +4174,7 @@ export default function HomeStore() {
               className={`w-9 h-7 rounded-full flex items-center justify-center transition ${
                 activeBottomTab === "categories"
                   ? isLight
-                    ? "bg-[#0D0D10] text-white"
+                    ? "bg-[#18181B] text-white"
                     : "bg-white text-zinc-950"
                   : t.mutedText
               }`}
@@ -4646,7 +4205,7 @@ export default function HomeStore() {
               className={`relative w-9 h-7 rounded-full flex items-center justify-center transition ${
                 activeBottomTab === "cart"
                   ? isLight
-                    ? "bg-[#0D0D10] text-white"
+                    ? "bg-[#18181B] text-white"
                     : "bg-white text-zinc-950"
                   : t.mutedText
               }`}
@@ -4656,7 +4215,7 @@ export default function HomeStore() {
                 <span
                   className={`absolute -top-1 -right-1 text-[9px] font-extrabold min-w-[15px] h-[15px] px-1 rounded-full flex items-center justify-center ${
                     isLight
-                      ? "bg-[#0D0D10] text-white border border-white"
+                      ? "bg-[#18181B] text-white border border-white"
                       : "bg-zinc-200 text-zinc-950 border border-zinc-950"
                   }`}
                 >
@@ -4672,7 +4231,7 @@ export default function HomeStore() {
                   : t.mutedText
               }`}
             >
-              {isMounted && lang === "bn" ? "কার্ট" : "Bag"}
+              {isMounted && lang === "bn" ? "কার্ট" : "Cart"}
             </span>
           </button>
 
@@ -4688,7 +4247,7 @@ export default function HomeStore() {
               className={`w-9 h-7 rounded-full flex items-center justify-center transition ${
                 activeBottomTab === "orders"
                   ? isLight
-                    ? "bg-[#0D0D10] text-white"
+                    ? "bg-[#18181B] text-white"
                     : "bg-white text-zinc-950"
                   : t.mutedText
               }`}
@@ -4703,7 +4262,7 @@ export default function HomeStore() {
                   : t.mutedText
               }`}
             >
-              {isMounted && lang === "bn" ? "অর্ডার" : "Track"}
+              {isMounted && lang === "bn" ? "অর্ডার" : "Track Order"}
             </span>
           </Link>
 
@@ -4716,7 +4275,7 @@ export default function HomeStore() {
               className={`w-9 h-7 rounded-full flex items-center justify-center transition ${
                 activeBottomTab === "account"
                   ? isLight
-                    ? "bg-[#0D0D10] text-white"
+                    ? "bg-[#18181B] text-white"
                     : "bg-white text-zinc-950"
                   : t.mutedText
               }`}
@@ -4797,9 +4356,9 @@ export default function HomeStore() {
         </div>
       )}
 
-      {/* Account Dashboard & Luxury Split-Screen Auth Modal (Facebook Login Removed, All Other Auth Preserved) */}
+      {/* Account Dashboard & Auth Modal */}
       {isMounted && isAccountModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
           {customerUser ? (
             <div
               className={`relative w-full max-w-2xl rounded-3xl overflow-hidden shadow-2xl my-auto ${t.surface}`}
@@ -4808,7 +4367,7 @@ export default function HomeStore() {
                 className="relative p-5 sm:p-6 text-white"
                 style={{
                   background:
-                    "linear-gradient(135deg, #09090B 0%, #18181F 55%, #272730 100%)",
+                    "linear-gradient(125deg, #090D16 0%, #161B2E 52%, #3B0D18 100%)",
                 }}
               >
                 <button
@@ -4825,14 +4384,14 @@ export default function HomeStore() {
                 </button>
 
                 <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full p-[2px] bg-gradient-to-tr from-zinc-200 via-zinc-400 to-zinc-600 shrink-0">
-                    <div className="w-full h-full rounded-full bg-[#09090B] flex items-center justify-center text-xl sm:text-2xl font-serif font-black uppercase text-white">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full p-[2px] bg-gradient-to-tr from-amber-400 via-rose-500 to-sky-400 shrink-0">
+                    <div className="w-full h-full rounded-full bg-[#0C101D] flex items-center justify-center text-xl sm:text-2xl font-black uppercase text-white">
                       {(customerUser.name || "U").charAt(0)}
                     </div>
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[10px] font-bold tracking-[0.24em] uppercase text-zinc-400">
-                      {lang === "bn" ? "আমার অ্যাকাউন্ট" : `${BRAND_NAME} MEMBER`}
+                    <p className="text-[10px] font-bold tracking-[0.22em] uppercase text-zinc-300">
+                      {lang === "bn" ? "আমার অ্যাকাউন্ট" : "MY ACCOUNT"}
                     </p>
                     <h3 className="text-xl sm:text-2xl font-extrabold truncate mt-0.5">
                       {customerUser.name}
@@ -4852,12 +4411,12 @@ export default function HomeStore() {
                       setAccountSection("orders");
                       void loadAccountOrders(customerUser);
                     }}
-                    className="rounded-2xl bg-white/8 hover:bg-white/12 border border-white/15 p-3 text-left transition cursor-pointer"
+                    className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-3 text-left transition cursor-pointer"
                   >
                     <p className="text-lg sm:text-xl font-black text-white">
                       {userOrders.length}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-zinc-300 mt-0.5">
+                    <p className="text-[11px] sm:text-xs text-zinc-200 mt-0.5">
                       {lang === "bn" ? "অর্ডার" : "Orders"}
                     </p>
                   </button>
@@ -4868,12 +4427,12 @@ export default function HomeStore() {
                       setAccountSection("orders");
                       void loadAccountOrders(customerUser);
                     }}
-                    className="rounded-2xl bg-white/8 hover:bg-white/12 border border-white/15 p-3 text-left transition cursor-pointer"
+                    className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-3 text-left transition cursor-pointer"
                   >
                     <p className="text-lg sm:text-xl font-black text-white">
                       {inProgressOrdersCount}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-zinc-300 mt-0.5">
+                    <p className="text-[11px] sm:text-xs text-zinc-200 mt-0.5">
                       {lang === "bn" ? "চলমান" : "In progress"}
                     </p>
                   </button>
@@ -4881,12 +4440,12 @@ export default function HomeStore() {
                   <button
                     type="button"
                     onClick={() => setAccountSection("wishlist")}
-                    className="rounded-2xl bg-white/8 hover:bg-white/12 border border-white/15 p-3 text-left transition cursor-pointer"
+                    className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-3 text-left transition cursor-pointer"
                   >
                     <p className="text-lg sm:text-xl font-black text-white">
                       {wishlist.length}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-zinc-300 mt-0.5">
+                    <p className="text-[11px] sm:text-xs text-zinc-200 mt-0.5">
                       {lang === "bn" ? "উইশলিস্ট" : "Wishlist"}
                     </p>
                   </button>
@@ -4928,7 +4487,7 @@ export default function HomeStore() {
                           : "hover:border-zinc-500"
                       }`}
                     >
-                      <div className="w-10 h-10 rounded-xl bg-zinc-900 text-white flex items-center justify-center shadow-xs">
+                      <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-xs">
                         <Package className="w-5 h-5" />
                       </div>
                       <span className={`text-xs font-bold ${t.titleText}`}>
@@ -5326,8 +4885,22 @@ export default function HomeStore() {
               </div>
             </div>
           ) : (
-            /* Split-Screen Desktop / Stacked Mobile Luxury Auth Modal (Facebook Login Removed) */
-            <div className="relative w-full max-w-4xl rounded-[28px] overflow-hidden border border-zinc-700/75 shadow-[0_30px_90px_rgba(0,0,0,0.92)] my-auto bg-[#09090B] text-white grid md:grid-cols-12">
+            <div
+              className="relative w-full max-w-[440px] rounded-[28px] overflow-hidden border border-zinc-700/70 shadow-[0_25px_80px_rgba(0,0,0,0.9)] my-auto text-white"
+              style={{
+                backgroundColor: "#09090B",
+                backgroundImage: `
+                  radial-gradient(ellipse 85% 55% at 88% 12%, rgba(228,228,231,0.28), transparent 60%),
+                  radial-gradient(ellipse 75% 50% at 12% 38%, rgba(161,161,170,0.18), transparent 65%),
+                  radial-gradient(ellipse 90% 60% at 78% 92%, rgba(212,212,216,0.22), transparent 65%),
+                  url('${LOGIN_SILK_BG_SRC}')
+                `,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+              }}
+            >
+              <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/45 to-black/75 pointer-events-none" />
+
               <button
                 type="button"
                 onClick={() => {
@@ -5335,122 +4908,81 @@ export default function HomeStore() {
                   setActiveBottomTab("home");
                 }}
                 aria-label="Close modal"
-                className="absolute top-4 right-4 z-20 w-8 h-8 rounded-full bg-zinc-900/85 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 flex items-center justify-center transition cursor-pointer"
+                className="absolute top-4 right-4 z-20 w-8 h-8 rounded-full bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
 
-              {/* Left Visual Editorial Panel on Desktop */}
-              <div
-                className="hidden md:flex md:col-span-5 relative flex-col justify-between p-8 border-r border-zinc-800/80 overflow-hidden"
-                style={{
-                  backgroundImage: `url('${LOGIN_SILK_BG_SRC}')`,
-                  backgroundSize: "cover",
-                  backgroundPosition: "center",
-                }}
-              >
-                <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/60 to-black/90" />
-                <div className="relative z-10 flex items-center gap-2.5">
+              <div className="relative z-10 px-5 sm:px-7 pt-7 pb-6">
+                <div className="flex flex-col items-center text-center mb-5">
                   <img
                     src={LOGO_SRC}
                     alt={BRAND_NAME}
-                    className="h-9 w-auto object-contain rounded-lg"
+                    className="h-12 w-auto object-contain mb-1.5 drop-shadow-[0_2px_10px_rgba(255,255,255,0.2)]"
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).style.display =
                         "none";
                     }}
                   />
-                  <div>
-                    <p className="font-serif font-bold tracking-[0.22em] text-base text-white">
-                      {BRAND_NAME}
-                    </p>
-                    <p className="text-[9px] tracking-[0.24em] text-zinc-400 uppercase">
+                  <h2 className="text-2xl sm:text-[26px] font-serif tracking-[0.22em] bg-gradient-to-b from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent leading-tight">
+                    {BRAND_NAME}
+                  </h2>
+                  <div className="w-full max-w-[240px] flex items-center gap-2 mt-1">
+                    <span className="h-[1px] flex-1 bg-gradient-to-r from-transparent via-zinc-500/70 to-zinc-400/70" />
+                    <span className="text-[9px] sm:text-[10px] tracking-[0.24em] text-zinc-300 font-medium uppercase whitespace-nowrap">
                       {BRAND_TAGLINE}
-                    </p>
+                    </span>
+                    <span className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-zinc-500/70 to-zinc-400/70" />
                   </div>
                 </div>
 
-                <div className="relative z-10 space-y-3">
-                  <span className="inline-block text-[10px] font-bold uppercase tracking-[0.24em] px-3 py-1 rounded-full bg-white/10 border border-white/15 text-zinc-200">
-                    MEMBER ACCESS
-                  </span>
-                  <h4 className="text-2xl font-serif font-bold leading-snug text-white">
-                    {lang === "bn"
-                      ? "প্রিমিয়াম ফ্যাশন ও স্মার্ট গ্যাজেট অর্ডার করুন নিরাপদে।"
-                      : "Seamless Checkout, Live Order Tracking & Curated Drops."}
-                  </h4>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {lang === "bn"
-                      ? "আপনার অ্যাকাউন্ট দিয়ে দ্রুত অর্ডার, উইশলিস্ট সিঙ্ক এবং কুরিয়ার স্ট্যাটাস ট্র্যাক করুন।"
-                      : "Sign in to manage your saved addresses, track shipments in real time, and unlock priority access."}
-                  </p>
-                </div>
-              </div>
-
-              {/* Right Auth Form Panel */}
-              <div className="md:col-span-7 px-5 sm:px-8 pt-7 pb-7 bg-[#0B0B0F]">
-                <div className="flex flex-col items-center md:items-start text-center md:text-left mb-5">
-                  <div className="flex md:hidden flex-col items-center mb-3">
-                    <img
-                      src={LOGO_SRC}
-                      alt={BRAND_NAME}
-                      className="h-11 w-auto object-contain mb-1"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).style.display =
-                          "none";
-                      }}
-                    />
-                    <h2 className="text-xl font-serif tracking-[0.22em] bg-gradient-to-b from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
-                      {BRAND_NAME}
-                    </h2>
-                  </div>
-
+                <div className="text-center mb-5">
                   {authMode === "login" && (
                     <>
-                      <h3 className="text-xl sm:text-2xl font-serif font-bold text-white tracking-tight">
+                      <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                         {lang === "bn" ? "স্বাগতম" : "Welcome Back"}
                       </h3>
-                      <p className="text-xs text-zinc-400 mt-1">
+                      <p className="text-xs text-zinc-300/85 mt-1">
                         {lang === "bn"
                           ? "অর্ডার করতে ইমেইল ও পাসওয়ার্ড দিয়ে সাইন ইন করুন"
-                          : "Sign in with your email and password or Google account"}
+                          : "Sign in with your email and password to order"}
                       </p>
                     </>
                   )}
 
                   {authMode === "register" && (
                     <>
-                      <h3 className="text-xl sm:text-2xl font-serif font-bold text-white tracking-tight">
+                      <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                         {lang === "bn"
-                          ? "নতুন অ্যাকাউন্ট তৈরি করুন"
-                          : "Create Your Account"}
+                          ? "নতুন অ্যাকাউন্ট ও পাসওয়ার্ড তৈরি করুন"
+                          : "Create Account & Password"}
                       </h3>
-                      <p className="text-xs text-zinc-400 mt-1">
+                      <p className="text-xs text-zinc-300/85 mt-1">
                         {lang === "bn"
                           ? "আপনার ইমেইল ও পছন্দের পাসওয়ার্ড দিয়ে রেজিস্টার করুন"
-                          : "Register with your email and create a secure password"}
+                          : "Register with your email and create a password"}
                       </p>
                     </>
                   )}
 
                   {authMode === "forgot" && (
                     <>
-                      <h3 className="text-xl sm:text-2xl font-serif font-bold text-white tracking-tight">
-                        {lang === "bn" ? "পাসওয়ার্ড রিসেট" : "Reset Password"}
+                      <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                        {lang === "bn" ? "পাসওয়ার্ড রিসেট" : "Forgot Password"}
                       </h3>
-                      <p className="text-xs text-zinc-400 mt-1">
+                      <p className="text-xs text-zinc-300/85 mt-1">
                         {lang === "bn"
                           ? "রিসেট লিংক পেতে আপনার ইমেইল ঠিকানা দিন"
-                          : "Enter your registered email address to receive reset steps"}
+                          : "Enter your email address to receive reset steps"}
                       </p>
                     </>
                   )}
                 </div>
 
-                <div className="rounded-2xl bg-[#111116] border border-zinc-800/90 p-4 sm:p-5 space-y-3.5">
+                <div className="rounded-[22px] bg-[#0B0B0E]/72 backdrop-blur-md border border-zinc-700/65 p-4 sm:p-5 shadow-inner space-y-3.5">
                   {authMode === "login" && (
                     <form onSubmit={handleStandardLogin} className="space-y-3">
-                      <div className="relative flex items-center bg-zinc-950/85 border border-zinc-700/80 focus-within:border-zinc-300 rounded-xl px-3.5 h-11 transition">
+                      <div className="relative flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-11 transition">
                         <Mail className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
                         <input
                           type="email"
@@ -5460,11 +4992,11 @@ export default function HomeStore() {
                           }
                           value={loginIdentifier}
                           onChange={(e) => setLoginIdentifier(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none"
+                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
                         />
                       </div>
 
-                      <div className="relative flex items-center bg-zinc-950/85 border border-zinc-700/80 focus-within:border-zinc-300 rounded-xl px-3.5 h-11 transition">
+                      <div className="relative flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-11 transition">
                         <KeyRound className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
                         <input
                           type={showPassword ? "text" : "password"}
@@ -5474,7 +5006,7 @@ export default function HomeStore() {
                           }
                           value={loginPassword}
                           onChange={(e) => setLoginPassword(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none pr-2"
+                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none pr-2"
                         />
                         <button
                           type="button"
@@ -5510,7 +5042,7 @@ export default function HomeStore() {
                             setForgotIdentifier(loginIdentifier);
                             setLoginError("");
                           }}
-                          className="text-zinc-300 hover:text-white transition font-medium cursor-pointer"
+                          className="text-zinc-200 hover:text-white transition font-medium cursor-pointer"
                         >
                           {lang === "bn"
                             ? "পাসওয়ার্ড ভুলে গেছেন?"
@@ -5527,7 +5059,7 @@ export default function HomeStore() {
                       <button
                         type="submit"
                         disabled={authSubmitting}
-                        className="w-full h-11 rounded-xl bg-gradient-to-b from-white via-zinc-200 to-zinc-400 hover:brightness-105 active:scale-[0.99] disabled:opacity-50 text-zinc-950 font-extrabold text-sm flex items-center justify-center gap-1.5 shadow-[0_6px_20px_rgba(255,255,255,0.14)] transition cursor-pointer"
+                        className="w-full h-11 rounded-xl bg-gradient-to-b from-zinc-200 via-zinc-300 to-zinc-500 hover:brightness-105 active:scale-[0.99] disabled:opacity-50 text-zinc-950 font-bold text-sm flex items-center justify-center gap-1.5 shadow-[0_6px_20px_rgba(255,255,255,0.14)] transition cursor-pointer"
                       >
                         <span>
                           {authSubmitting
@@ -5536,39 +5068,36 @@ export default function HomeStore() {
                               : "Signing In..."
                             : lang === "bn"
                             ? "লগইন"
-                            : "Sign In"}
+                            : "Login"}
                         </span>
                         <ArrowRight className="w-4 h-4" />
                       </button>
 
                       <div className="flex items-center gap-3 py-0.5">
-                        <span className="h-[1px] flex-1 bg-zinc-800" />
-                        <span className="text-[11px] text-zinc-500">
-                          {lang === "bn" ? "অথবা" : "or continue with"}
+                        <span className="h-[1px] flex-1 bg-zinc-700/80" />
+                        <span className="text-[11px] text-zinc-400">
+                          {lang === "bn" ? "অথবা" : "or"}
                         </span>
-                        <span className="h-[1px] flex-1 bg-zinc-800" />
+                        <span className="h-[1px] flex-1 bg-zinc-700/80" />
                       </div>
 
-                      {/* Google Auth Preserved (Facebook Option Removed as Requested) */}
-                      <button
-                        type="button"
-                        onClick={() => handleGoogleAuth(false)}
-                        className="w-full h-11 rounded-xl bg-zinc-950/90 hover:bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition cursor-pointer"
-                      >
-                        <span className="w-5 h-5 rounded-full bg-white text-xs font-black flex items-center justify-center text-[#EA4335]">
-                          G
-                        </span>
-                        <span>
-                          {lang === "bn"
-                            ? "Google দিয়ে চালিয়ে যান"
-                            : "Continue with Google"}
-                        </span>
-                      </button>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleGoogleAuth(false)}
+                          className="h-10 rounded-xl bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
+                        >
+                          <span className="w-4 h-4 rounded-full bg-white text-[10px] font-black flex items-center justify-center text-[#EA4335]">
+                            G
+                          </span>
+                          <span>Google</span>
+                        </button>
+                        </div>
 
                       <p className="text-center text-xs text-zinc-400 pt-1">
                         {lang === "bn"
                           ? "অ্যাকাউন্ট নেই? "
-                          : "New to MAVÉRON? "}
+                          : "Don't have an account? "}
                         <button
                           type="button"
                           onClick={() => {
@@ -5577,15 +5106,15 @@ export default function HomeStore() {
                           }}
                           className="text-white font-bold underline underline-offset-4 hover:text-zinc-200 cursor-pointer"
                         >
-                          {lang === "bn" ? "সাইন আপ করুন" : "Create Account"}
+                          {lang === "bn" ? "সাইন আপ" : "Sign Up"}
                         </button>
                       </p>
                     </form>
                   )}
 
                   {authMode === "register" && (
-                    <form onSubmit={handleRegisterSubmit} className="space-y-3">
-                      <div className="flex items-center bg-zinc-950/85 border border-zinc-700/80 focus-within:border-zinc-300 rounded-xl px-3.5 h-11">
+                    <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
+                      <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-10">
                         <User className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
                         <input
                           type="text"
@@ -5593,11 +5122,11 @@ export default function HomeStore() {
                           placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
                           value={regName}
                           onChange={(e) => setRegName(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none"
+                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
                         />
                       </div>
 
-                      <div className="flex items-center bg-zinc-950/85 border border-zinc-700/80 focus-within:border-zinc-300 rounded-xl px-3.5 h-11">
+                      <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-10">
                         <Mail className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
                         <input
                           type="email"
@@ -5609,12 +5138,12 @@ export default function HomeStore() {
                           }
                           value={regEmail}
                           onChange={(e) => setRegEmail(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none"
+                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
                         />
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div className="flex items-center bg-zinc-950/85 border border-zinc-700/80 focus-within:border-zinc-300 rounded-xl px-3.5 h-11">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3 h-10">
                           <input
                             type="password"
                             required
@@ -5623,21 +5152,19 @@ export default function HomeStore() {
                             }
                             value={regPassword}
                             onChange={(e) => setRegPassword(e.target.value)}
-                            className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none"
+                            className="w-full bg-transparent text-xs text-white placeholder:text-zinc-400 outline-none"
                           />
                         </div>
-                        <div className="flex items-center bg-zinc-950/85 border border-zinc-700/80 focus-within:border-zinc-300 rounded-xl px-3.5 h-11">
+                        <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3 h-10">
                           <input
                             type="password"
                             required
-                            placeholder={
-                              lang === "bn" ? "কনফার্ম" : "Confirm Password"
-                            }
+                            placeholder={lang === "bn" ? "কনফার্ম" : "Confirm"}
                             value={regConfirmPassword}
                             onChange={(e) =>
                               setRegConfirmPassword(e.target.value)
                             }
-                            className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none"
+                            className="w-full bg-transparent text-xs text-white placeholder:text-zinc-400 outline-none"
                           />
                         </div>
                       </div>
@@ -5652,7 +5179,7 @@ export default function HomeStore() {
                         <span>
                           {lang === "bn"
                             ? "Terms & Conditions-এ সম্মত আছি"
-                            : "I agree to the Terms & Conditions"}
+                            : "Agree to Terms & Conditions"}
                         </span>
                       </label>
 
@@ -5665,30 +5192,15 @@ export default function HomeStore() {
                       <button
                         type="submit"
                         disabled={authSubmitting}
-                        className="w-full h-11 rounded-xl bg-gradient-to-b from-white via-zinc-200 to-zinc-400 hover:brightness-105 disabled:opacity-50 text-zinc-950 font-extrabold text-xs sm:text-sm transition cursor-pointer"
+                        className="w-full h-11 rounded-xl bg-gradient-to-b from-zinc-200 via-zinc-300 to-zinc-500 hover:brightness-105 disabled:opacity-50 text-zinc-950 font-bold text-xs sm:text-sm transition cursor-pointer"
                       >
                         {authSubmitting
                           ? lang === "bn"
                             ? "তৈরি হচ্ছে..."
-                            : "Creating Account..."
+                            : "Creating..."
                           : lang === "bn"
                           ? "পাসওয়ার্ড তৈরি ও সাইন আপ"
                           : "Create Account"}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleGoogleAuth(true)}
-                        className="w-full h-10 rounded-xl bg-zinc-950/90 hover:bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
-                      >
-                        <span className="w-4 h-4 rounded-full bg-white text-[10px] font-black flex items-center justify-center text-[#EA4335]">
-                          G
-                        </span>
-                        <span>
-                          {lang === "bn"
-                            ? "Google দিয়ে সাইন আপ"
-                            : "Sign Up with Google"}
-                        </span>
                       </button>
 
                       <p className="text-center text-xs text-zinc-400 pt-1">
@@ -5703,7 +5215,7 @@ export default function HomeStore() {
                           }}
                           className="text-white font-bold underline underline-offset-4 cursor-pointer"
                         >
-                          {lang === "bn" ? "লগইন" : "Sign In"}
+                          {lang === "bn" ? "লগইন" : "Login"}
                         </button>
                       </p>
                     </form>
@@ -5715,7 +5227,7 @@ export default function HomeStore() {
                         onSubmit={handleForgotPassword}
                         className="space-y-3"
                       >
-                        <div className="flex items-center bg-zinc-950/85 border border-zinc-700/80 focus-within:border-zinc-300 rounded-xl px-3.5 h-11">
+                        <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-11">
                           <Mail className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
                           <input
                             type="email"
@@ -5723,7 +5235,7 @@ export default function HomeStore() {
                             placeholder="Email Address"
                             value={forgotIdentifier}
                             onChange={(e) => setForgotIdentifier(e.target.value)}
-                            className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-500 outline-none"
+                            className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
                           />
                         </div>
                         {loginError && (
@@ -5734,7 +5246,7 @@ export default function HomeStore() {
                         <button
                           type="submit"
                           disabled={authSubmitting}
-                          className="w-full h-11 rounded-xl bg-gradient-to-b from-white via-zinc-200 to-zinc-400 hover:brightness-105 disabled:opacity-50 text-zinc-950 font-extrabold text-sm transition cursor-pointer"
+                          className="w-full h-11 rounded-xl bg-gradient-to-b from-zinc-200 via-zinc-300 to-zinc-500 hover:brightness-105 disabled:opacity-50 text-zinc-950 font-bold text-sm transition cursor-pointer"
                         >
                           {authSubmitting
                             ? lang === "bn"
@@ -5758,7 +5270,7 @@ export default function HomeStore() {
                         }}
                         className="w-full text-center text-xs text-zinc-300 hover:text-white underline underline-offset-4 cursor-pointer"
                       >
-                        {lang === "bn" ? "← লগইনে ফিরুন" : "← Back to Sign In"}
+                        {lang === "bn" ? "← লগইনে ফিরুন" : "← Back to Login"}
                       </button>
                     </div>
                   )}
@@ -5769,83 +5281,51 @@ export default function HomeStore() {
         </div>
       )}
 
-      {/* Enhanced Quick View Modal with Gallery Thumbnails & Related Products */}
+      {/* Quick View Modal + Related Products */}
       {isMounted && quickViewProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 overflow-y-auto">
           <div
-            className={`rounded-3xl max-w-3xl w-full overflow-hidden shadow-2xl my-auto ${t.surface}`}
+            className={`rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl my-auto ${t.surface}`}
           >
             <div className="grid sm:grid-cols-2">
               <div
-                className={`p-4 flex flex-col justify-between gap-3 ${
-                  isLight ? "bg-zinc-100" : "bg-zinc-950"
+                className={`aspect-square ${
+                  isLight ? "bg-zinc-100" : "bg-zinc-900"
                 }`}
               >
-                <div className="aspect-square rounded-2xl overflow-hidden bg-zinc-900">
-                  <img
-                    src={
-                      quickViewActiveImage ||
-                      getImageForColor(
-                        quickViewProduct,
-                        selectedColors[quickViewProduct.id] ||
-                          quickViewProduct.colors?.[0]
-                      )
-                    }
-                    alt={quickViewProduct.name}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-
-                {quickViewProduct.images &&
-                  quickViewProduct.images.length > 1 && (
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                      {quickViewProduct.images.map((imgUrl, idx) => (
-                        <button
-                          key={`qv-thumb-${idx}`}
-                          type="button"
-                          onClick={() => setQuickViewActiveImage(imgUrl)}
-                          className={`w-14 h-14 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer ${
-                            quickViewActiveImage === imgUrl
-                              ? isLight
-                                ? "border-zinc-900"
-                                : "border-white"
-                              : "border-transparent opacity-70 hover:opacity-100"
-                          }`}
-                        >
-                          <img
-                            src={imgUrl}
-                            alt={`Thumb ${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                        </button>
-                      ))}
-                    </div>
+                <img
+                  src={getImageForColor(
+                    quickViewProduct,
+                    selectedColors[quickViewProduct.id] ||
+                      quickViewProduct.colors?.[0]
                   )}
+                  alt={quickViewProduct.name}
+                  className="w-full h-full object-cover"
+                />
               </div>
-
               <div className="p-6 flex flex-col justify-between space-y-4">
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <span
-                      className={`text-[11px] font-bold uppercase tracking-widest ${t.mutedText}`}
+                      className={`text-[11px] font-bold uppercase tracking-wider ${t.mutedText}`}
                     >
                       {catLabelText(quickViewProduct.subCategory)}
                     </span>
                     <button
                       type="button"
                       onClick={() => setQuickViewProduct(null)}
-                      className={`p-1.5 rounded-full cursor-pointer ${t.pillBtn}`}
+                      className={`p-1 rounded-full cursor-pointer ${t.pillBtn}`}
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
 
-                  <h3 className={`text-xl font-serif font-bold mt-1 ${t.titleText}`}>
+                  <h3 className={`text-lg font-bold mt-1 ${t.titleText}`}>
                     {quickViewProduct.name}
                   </h3>
 
-                  <div className="flex items-center gap-2.5 mt-2">
-                    <span className={`text-xl font-extrabold ${t.titleText}`}>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    <span className={`text-lg font-extrabold ${t.titleText}`}>
                       ৳{quickViewProduct.price}
                     </span>
                     {quickViewProduct.oldPrice && (
@@ -5853,25 +5333,11 @@ export default function HomeStore() {
                         ৳{quickViewProduct.oldPrice}
                       </span>
                     )}
-                    <span className="text-[11px] font-semibold text-emerald-500">
-                      {typeof quickViewProduct.stock === "number" &&
-                      quickViewProduct.stock <= 0
-                        ? "Out of Stock"
-                        : "In Stock"}
-                    </span>
                   </div>
 
                   {quickViewProduct.description && (
                     <p className={`text-xs mt-3 leading-relaxed ${t.mutedText}`}>
                       {quickViewProduct.description}
-                    </p>
-                  )}
-
-                  {quickViewProduct.specs && (
-                    <p
-                      className={`mt-2.5 text-xs px-3 py-2 rounded-xl font-medium ${t.surfaceAlt} ${t.bodyText}`}
-                    >
-                      {quickViewProduct.specs}
                     </p>
                   )}
 
@@ -5920,15 +5386,12 @@ export default function HomeStore() {
                             <button
                               key={col}
                               type="button"
-                              onClick={() => {
+                              onClick={() =>
                                 setSelectedColors((prev) => ({
                                   ...prev,
                                   [quickViewProduct.id]: col,
-                                }));
-                                setQuickViewActiveImage(
-                                  getImageForColor(quickViewProduct, col)
-                                );
-                              }}
+                                }))
+                              }
                               className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
                                 (selectedColors[quickViewProduct.id] ||
                                   quickViewProduct.colors?.[0]) === col
@@ -5944,33 +5407,19 @@ export default function HomeStore() {
                     )}
                 </div>
 
-                <div className="space-y-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = quickViewProduct;
-                      setQuickViewProduct(null);
-                      addToCart(target, true);
-                    }}
-                    className={`w-full text-sm font-extrabold py-3 rounded-xl transition cursor-pointer ${t.silverCta}`}
-                  >
-                    {lang === "bn"
-                      ? `কার্টে যোগ করুন — ৳${quickViewProduct.price}`
-                      : `Add to Bag — ৳${quickViewProduct.price}`}
-                  </button>
-                  <Link
-                    href={`/products/${quickViewProduct.id}`}
-                    onClick={() => {
-                      rememberCurrentScroll();
-                      setQuickViewProduct(null);
-                    }}
-                    className={`block w-full text-center text-xs font-bold py-2.5 rounded-xl transition ${t.pillBtn}`}
-                  >
-                    {lang === "bn"
-                      ? "সম্পূর্ণ প্রোডাক্ট পেজ দেখুন →"
-                      : "View Full Product Details →"}
-                  </Link>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = quickViewProduct;
+                    setQuickViewProduct(null);
+                    addToCart(target, true);
+                  }}
+                  className={`w-full text-sm font-extrabold py-3 rounded-xl transition cursor-pointer ${t.silverCta}`}
+                >
+                  {lang === "bn"
+                    ? `কার্টে যোগ করুন — ৳${quickViewProduct.price}`
+                    : `Add to Cart — ৳${quickViewProduct.price}`}
+                </button>
               </div>
             </div>
 
@@ -5990,7 +5439,7 @@ export default function HomeStore() {
                     <button
                       key={rel.id}
                       type="button"
-                      onClick={() => openQuickView(rel)}
+                      onClick={() => setQuickViewProduct(rel)}
                       className={`text-left p-2 rounded-2xl transition cursor-pointer ${t.surface} ${
                         isLight
                           ? "hover:border-zinc-400"
@@ -6021,14 +5470,14 @@ export default function HomeStore() {
         </div>
       )}
 
-      {/* Two-Column Desktop / Responsive Mobile Luxury Cart & Checkout Drawer */}
+      {/* Mobile-First Cart & Checkout Drawer */}
       {isMounted && isCartOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/80 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs">
           <div
-            className={`w-full max-w-4xl h-full flex flex-col justify-between overflow-y-auto p-5 sm:p-7 shadow-2xl border-l ${
+            className={`w-full max-w-md h-full flex flex-col justify-between overflow-y-auto p-5 sm:p-6 shadow-2xl border-l ${
               isLight
-                ? "bg-[#F7F7F8] text-zinc-900 border-zinc-200"
-                : "bg-[#0B0B0F] text-zinc-100 border-zinc-800"
+                ? "bg-[#F4F4F6] text-zinc-900 border-zinc-200"
+                : "bg-[#0E0E12] text-zinc-100 border-zinc-800"
             }`}
           >
             <div>
@@ -6037,20 +5486,15 @@ export default function HomeStore() {
                   isLight ? "border-zinc-200" : "border-zinc-800"
                 }`}
               >
-                <div>
-                  <p className={`text-[10px] font-bold uppercase tracking-[0.22em] ${t.mutedText}`}>
-                    {BRAND_NAME} CHECKOUT
-                  </p>
-                  <h2 className={`text-lg sm:text-xl font-serif font-bold ${t.titleText}`}>
-                    {orderSuccess
-                      ? lang === "bn"
-                        ? "অর্ডার নিশ্চিত হয়েছে"
-                        : "Order Confirmed"
-                      : lang === "bn"
-                      ? `শপিং ব্যাগ ও চেকআউট (${totalCartCount})`
-                      : `Shopping Bag & Checkout (${totalCartCount})`}
-                  </h2>
-                </div>
+                <h2 className={`text-lg font-bold ${t.titleText}`}>
+                  {orderSuccess
+                    ? lang === "bn"
+                      ? "অর্ডার নিশ্চিত হয়েছে"
+                      : "Order Confirmation"
+                    : lang === "bn"
+                    ? `কার্ট ও চেকআউট (${totalCartCount})`
+                    : `Cart & Checkout (${totalCartCount})`}
+                </h2>
                 <button
                   type="button"
                   onClick={() => {
@@ -6063,71 +5507,78 @@ export default function HomeStore() {
                 </button>
               </div>
 
+              <div
+                className={`flex items-center gap-1.5 text-xs mt-3 ${t.mutedText}`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsCartOpen(false);
+                    setActiveBottomTab("home");
+                  }}
+                  className={`font-medium hover:underline cursor-pointer ${t.bodyText}`}
+                >
+                  {lang === "bn" ? "হোম" : "Home"}
+                </button>
+                <span>&gt;</span>
+                <span className={`font-semibold ${t.titleText}`}>
+                  {lang === "bn" ? "শপিং কার্ট" : "Shopping Cart"}
+                </span>
+              </div>
+
               {orderSuccess ? (
                 <div
-                  className={`my-8 max-w-md mx-auto text-center p-8 rounded-3xl space-y-4 ${t.surface}`}
+                  className={`my-6 text-center p-6 rounded-3xl space-y-3 ${t.surface}`}
                 >
                   <div
-                    className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto ${
-                      isLight ? "bg-emerald-50" : "bg-emerald-950/60"
+                    className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto ${
+                      isLight ? "bg-zinc-100" : "bg-zinc-800"
                     }`}
                   >
-                    <CheckCircle2 className="w-9 h-9 text-emerald-500" />
+                    <CheckCircle2 className="w-8 h-8 text-emerald-500" />
                   </div>
-                  <h3 className={`text-2xl font-serif font-bold ${t.titleText}`}>
+                  <h3 className={`text-xl font-bold ${t.titleText}`}>
                     {lang === "bn" ? "অর্ডার কনফার্ম হয়েছে!" : "Order Confirmed!"}
                   </h3>
                   <p className={`text-xs ${t.mutedText}`}>
                     {lang === "bn" ? "অর্ডার আইডি:" : "Order Reference:"}{" "}
-                    <span className={`font-mono font-bold ${t.titleText}`}>
+                    <span className={`font-mono font-semibold ${t.titleText}`}>
                       {confirmedOrderId}
                     </span>
                   </p>
                   <p className={`text-sm leading-relaxed ${t.mutedText}`}>
                     {lang === "bn"
                       ? `${BRAND_NAME}-এ আপনার অর্ডারটি গৃহীত হয়েছে। ডেলিভারি নিশ্চিত করতে আমাদের টিম শীঘ্রই যোগাযোগ করবে।`
-                      : `Your ${BRAND_NAME} order has been received. Our concierge team will contact you shortly to confirm dispatch.`}
+                      : `Your ${BRAND_NAME} order has been received. Our team will contact you shortly to confirm delivery.`}
                   </p>
-                  <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
-                    <Link
-                      href="/track-order"
-                      onClick={() => {
-                        setOrderSuccess(false);
-                        setIsCartOpen(false);
-                      }}
-                      className={`flex-1 text-xs font-bold py-3 px-4 rounded-2xl text-center ${t.pillBtn}`}
-                    >
-                      {lang === "bn" ? "অর্ডার ট্র্যাক করুন" : "Track Order"}
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOrderSuccess(false);
-                        setIsCartOpen(false);
-                        setActiveBottomTab("home");
-                      }}
-                      className={`flex-1 text-xs font-extrabold py-3 px-4 rounded-2xl transition cursor-pointer ${t.silverCta}`}
-                    >
-                      {lang === "bn" ? "শপিং চালিয়ে যান" : "Continue Shopping"}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrderSuccess(false);
+                      setIsCartOpen(false);
+                      setActiveBottomTab("home");
+                    }}
+                    className={`mt-3 w-full text-sm font-extrabold py-3 rounded-2xl transition cursor-pointer ${t.silverCta}`}
+                  >
+                    {lang === "bn" ? "শপিং চালিয়ে যান" : "Continue Shopping"}
+                  </button>
                 </div>
               ) : cart.length === 0 ? (
                 <div
-                  className={`text-center my-16 text-sm space-y-3 max-w-sm mx-auto ${t.mutedText}`}
+                  className={`text-center my-14 text-sm space-y-3 ${t.mutedText}`}
                 >
                   <div
-                    className={`w-16 h-16 rounded-full mx-auto flex items-center justify-center ${t.surfaceAlt}`}
+                    className={`w-14 h-14 rounded-full mx-auto flex items-center justify-center ${t.surfaceAlt}`}
                   >
-                    <ShoppingBag className={`w-7 h-7 ${t.mutedText}`} />
+                    <ShoppingBag className={`w-6 h-6 ${t.mutedText}`} />
                   </div>
-                  <p className={`text-base font-bold ${t.titleText}`}>
-                    {lang === "bn" ? "আপনার ব্যাগ খালি।" : "Your shopping bag is empty"}
+                  <p className={`font-semibold ${t.titleText}`}>
+                    {lang === "bn" ? "আপনার কার্ট খালি।" : "Your cart is empty"}
                   </p>
-                  <p className={`text-xs leading-relaxed ${t.mutedText}`}>
+                  <p className={`text-xs ${t.mutedText}`}>
                     {lang === "bn"
                       ? "পছন্দের ফ্যাশন, ফুটওয়্যার, বিউটি ও গ্যাজেট থেকে প্রোডাক্ট যোগ করুন।"
-                      : "Explore curated fashion, footwear, beauty essentials, and precision gadgets."}
+                      : "Explore fashion, footwear, beauty, gadgets & accessories."}
                   </p>
                   <button
                     type="button"
@@ -6135,317 +5586,216 @@ export default function HomeStore() {
                       setIsCartOpen(false);
                       setActiveBottomTab("home");
                     }}
-                    className={`text-xs font-extrabold px-6 py-3 rounded-xl cursor-pointer inline-flex items-center gap-1.5 ${t.silverCta}`}
+                    className={`text-xs font-extrabold px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 ${t.silverCta}`}
                   >
                     <span>
-                      {lang === "bn" ? "শপিং শুরু করুন" : "Continue Shopping"}
+                      {lang === "bn" ? "শপিং শুরু করুন" : "Start shopping"}
                     </span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-5">
-                  {/* Left Column: Cart Products & Order Summary */}
-                  <div className="lg:col-span-5 space-y-4">
-                    <div
-                      className={`rounded-2xl divide-y px-4 ${t.surface} ${
-                        isLight ? "divide-zinc-200" : "divide-zinc-800"
-                      }`}
-                    >
-                      {cart.map((item, idx) => (
-                        <div
-                          key={`${item.product.id}-${item.selectedOption}-${item.selectedColor}`}
-                          className="py-3.5 flex items-center justify-between gap-3"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <img
-                              src={getImageForColor(
-                                item.product,
-                                item.selectedColor
-                              )}
-                              alt={item.product.name}
-                              className="w-12 h-12 rounded-xl object-cover shrink-0 bg-zinc-800"
-                            />
-                            <div className="min-w-0">
-                              <h4
-                                className={`font-semibold text-xs sm:text-sm truncate ${t.titleText}`}
-                              >
-                                {item.product.name}
-                              </h4>
-                              <span className={`text-[11px] block ${t.mutedText}`}>
-                                {item.selectedOption
-                                  ? `${lang === "bn" ? "সাইজ:" : "Size:"} ${
-                                      item.selectedOption
-                                    } `
-                                  : ""}
-                                {item.selectedColor
-                                  ? `• ${item.selectedColor}`
-                                  : ""}
-                              </span>
-                              <p
-                                className={`text-xs sm:text-sm font-bold mt-0.5 ${t.bodyText}`}
-                              >
-                                ৳{item.product.price * item.quantity}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => updateQty(idx, -1)}
-                              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
-                            >
-                              <Minus className="w-3 h-3" />
-                            </button>
-                            <span
-                              className={`text-xs font-bold w-5 text-center ${t.titleText}`}
-                            >
-                              {item.quantity}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => updateQty(idx, 1)}
-                              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
-                            >
-                              <Plus className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => removeItem(idx)}
-                              className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-full ml-0.5 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-
-                    {/* Order Summary Card */}
-                    <div
-                      className={`rounded-2xl p-4 space-y-2.5 text-sm ${t.surface}`}
-                    >
-                      <p className={`text-xs font-bold uppercase tracking-wider ${t.mutedText}`}>
-                        5. {lang === "bn" ? "অর্ডার সামারি" : "Order Summary"}
-                      </p>
-                      <div className={`flex justify-between text-xs ${t.mutedText}`}>
-                        <span>{lang === "bn" ? "সাবটোটাল" : "Subtotal"}</span>
-                        <span className={`font-semibold ${t.titleText}`}>
-                          ৳{subtotal}
-                        </span>
-                      </div>
-                      <div className={`flex justify-between text-xs ${t.mutedText}`}>
-                        <span>
-                          {lang === "bn" ? "ডেলিভারি চার্জ" : "Delivery Charge"}
-                        </span>
-                        <span className={`font-semibold ${t.titleText}`}>
-                          {deliveryCharge === 0
-                            ? lang === "bn"
-                              ? "ফ্রি (৳0)"
-                              : "Free (৳0)"
-                            : `৳${deliveryCharge}`}
-                        </span>
-                      </div>
-                      <div
-                        className={`flex justify-between font-bold text-base pt-2 border-t ${t.titleText} ${
-                          isLight ? "border-zinc-200" : "border-zinc-800"
-                        }`}
-                      >
-                        <span>
-                          {lang === "bn" ? "সর্বমোট বিল" : "Total Payable"}
-                        </span>
-                        <span>৳{grandTotal}</span>
-                      </div>
-                      <div
-                        className={`pt-2 mt-1 border-t space-y-1.5 text-xs ${
-                          isLight ? "border-zinc-200" : "border-zinc-800"
-                        }`}
-                      >
-                        <div className="flex justify-between font-bold text-amber-600 dark:text-amber-400">
-                          <span>
-                            {lang === "bn"
-                              ? "এখন পরিশোধযোগ্য (ডেলিভারি চার্জ)"
-                              : "Pay Delivery Charge Now"}
+                <>
+                  <div
+                    className={`rounded-2xl divide-y my-4 px-4 ${t.surface} ${
+                      isLight ? "divide-zinc-200" : "divide-zinc-800"
+                    }`}
+                  >
+{cart.map((item, idx) => {
+  const itemThumb = getImageForColor(item.product, item.selectedColor);
+  return (
+    <div
+      key={`${item.product.id}-${item.selectedOption}-${item.selectedColor}`}
+      className="py-3.5 flex items-center justify-between gap-3"
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <img
+          src={itemThumb}
+          alt={item.product.name}
+          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
+        />
+        <div className="min-w-0">
+          <h4 className={`font-semibold text-sm truncate ${t.titleText}`}>
+            {item.product.name}
+          </h4>
+          <span className={`text-xs block ${t.mutedText}`}>
+            {item.selectedOption
+              ? `${lang === "bn" ? "সাইজ:" : "Size:"} ${item.selectedOption} `
+              : ""}
+            {item.selectedColor ? `• ${item.selectedColor}` : ""}
+          </span>
+          <p className={`text-sm font-bold mt-0.5 ${t.bodyText}`}>
+            ৳{item.product.price * item.quantity}
+          </p>
+        </div>
+      </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => updateQty(idx, -1)}
+                            className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span
+                            className={`text-sm font-bold w-5 text-center ${t.titleText}`}
+                          >
+                            {item.quantity}
                           </span>
-                          <span>৳{advancePayableNow}</span>
-                        </div>
-                        <div className="flex justify-between font-bold text-emerald-600 dark:text-emerald-400">
-                          <span>
-                            {lang === "bn"
-                              ? "ডেলিভারির সময় বাকি (COD)"
-                              : "Remaining COD on Delivery"}
-                          </span>
-                          <span>৳{codDueAtDelivery}</span>
+                          <button
+                            type="button"
+                            onClick={() => updateQty(idx, 1)}
+                            className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeItem(idx)}
+                            className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-full ml-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
                       </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCartOpen(false);
-                        setActiveBottomTab("home");
-                      }}
-                      className={`w-full text-xs font-bold py-2.5 rounded-xl cursor-pointer ${t.pillBtn}`}
-                    >
-                      ← {lang === "bn" ? "আরও শপিং করুন" : "Continue Shopping"}
-                    </button>
+                      );
+                    })}
                   </div>
 
-                  {/* Right Column: Structured 6-Step Checkout Form */}
-                  <div className="lg:col-span-7">
-                    {!isAuthenticatedCustomer ? (
-                      <div
-                        className={`rounded-2xl p-6 space-y-4 text-center ${t.surface}`}
+                  {!isAuthenticatedCustomer ? (
+                    <div
+                      className={`rounded-2xl p-5 space-y-3 text-center ${t.surface}`}
+                    >
+                      <p className={`text-sm font-bold ${t.titleText}`}>
+                        {lang === "bn"
+                          ? "ফেক অর্ডার রোধে অর্ডার করার আগে লগইন বা সাইন আপ আবশ্যক"
+                          : "Login or Sign Up required before placing an order"}
+                      </p>
+                      <p className={`text-xs ${t.mutedText}`}>
+                        {lang === "bn"
+                          ? "আপনার অ্যাকাউন্টে সাইন ইন করে নিরাপদে অর্ডার সম্পন্ন করুন।"
+                          : "Sign in or create an account to continue checkout and prevent fake orders."}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCartOpen(false);
+                          openAccountModal();
+                        }}
+                        className={`w-full text-sm font-extrabold py-3 rounded-xl transition cursor-pointer ${t.silverCta}`}
                       >
-                        <div className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${t.surfaceAlt}`}>
-                          <Lock className={`w-5 h-5 ${t.titleText}`} />
-                        </div>
-                        <p className={`text-base font-bold ${t.titleText}`}>
-                          {lang === "bn"
-                            ? "ফেক অর্ডার রোধে অর্ডার করার আগে লগইন বা সাইন আপ আবশ্যক"
-                            : "Sign In Required to Complete Order"}
-                        </p>
-                        <p className={`text-xs leading-relaxed ${t.mutedText}`}>
-                          {lang === "bn"
-                            ? "আপনার অ্যাকাউন্টে সাইন ইন করে নিরাপদে অর্ডার সম্পন্ন করুন।"
-                            : "Please sign in or create a MAVÉRON account to verify your order and prevent fake bookings."}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsCartOpen(false);
-                            openAccountModal();
-                          }}
-                          className={`w-full text-sm font-extrabold py-3.5 rounded-xl transition cursor-pointer ${t.silverCta}`}
-                        >
-                          {lang === "bn"
-                            ? "লগইন / সাইন আপ করুন"
-                            : "Sign In / Create Account"}
-                        </button>
-                      </div>
-                    ) : (
-                      <form onSubmit={handlePlaceOrder} className="space-y-4">
-                        {/* Section 1: Customer Information */}
-                        <div className={`rounded-2xl p-4 space-y-3 ${t.surface}`}>
-                          <h3 className={`font-bold text-xs uppercase tracking-wider ${t.mutedText}`}>
-                            1. {lang === "bn" ? "কাস্টমার তথ্য" : "Customer Information"}
-                          </h3>
+                        {lang === "bn"
+                          ? "লগইন / সাইন আপ করুন"
+                          : "Login / Sign Up"}
+                      </button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handlePlaceOrder} className="space-y-3">
+                      <div className={`rounded-2xl p-4 space-y-3 ${t.surface}`}>
+                        <h3 className={`font-bold text-sm ${t.titleText}`}>
+                          {lang === "bn" ? "ডেলিভারি তথ্য" : "Delivery Details"}
+                        </h3>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <input
-                              type="text"
-                              required
-                              placeholder={
-                                lang === "bn" ? "পুরো নাম *" : "Full Name *"
-                              }
-                              value={customerName}
-                              onChange={(e) => setCustomerName(e.target.value)}
-                              className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
-                            />
+                        <input
+                          type="text"
+                          required
+                          placeholder={
+                            lang === "bn" ? "পুরো নাম *" : "Full Name *"
+                          }
+                          value={customerName}
+                          onChange={(e) => setCustomerName(e.target.value)}
+                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                        />
 
-                            <input
-                              type="tel"
-                              required
-                              placeholder={
-                                lang === "bn"
-                                  ? "ফোন নম্বর (017XXXXXXXX) *"
-                                  : "Phone (017XXXXXXXX) *"
-                              }
-                              value={customerPhone}
-                              onChange={(e) => setCustomerPhone(e.target.value)}
-                              className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
-                            />
-                          </div>
-                        </div>
+                        <input
+                          type="tel"
+                          required
+                          placeholder={
+                            lang === "bn"
+                              ? "ফোন নম্বর (যেমন: 017XXXXXXXX) *"
+                              : "Phone Number (e.g. 017XXXXXXXX) *"
+                          }
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(e.target.value)}
+                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                        />
 
-                        {/* Section 2: Delivery Address */}
-                        <div className={`rounded-2xl p-4 space-y-3 ${t.surface}`}>
-                          <h3 className={`font-bold text-xs uppercase tracking-wider ${t.mutedText}`}>
-                            2. {lang === "bn" ? "ডেলিভারি ঠিকানা" : "Delivery Address"}
-                          </h3>
+                        <input
+                          type="text"
+                          required
+                          placeholder={
+                            lang === "bn"
+                              ? "জেলা (যেমন: Mymensingh, Dhaka) *"
+                              : "District (e.g. Mymensingh, Dhaka) *"
+                          }
+                          value={customerDistrict}
+                          onChange={(e) => setCustomerDistrict(e.target.value)}
+                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                        />
 
-                          <input
-                            type="text"
-                            required
-                            placeholder={
-                              lang === "bn"
-                                ? "জেলা (যেমন: Mymensingh, Dhaka) *"
-                                : "District (e.g. Mymensingh, Dhaka) *"
-                            }
-                            value={customerDistrict}
-                            onChange={(e) => setCustomerDistrict(e.target.value)}
-                            className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
-                          />
+                        <textarea
+                          required
+                          rows={2}
+                          placeholder={
+                            lang === "bn"
+                              ? "বিস্তারিত ঠিকানা (বাসা, রোড, এলাকা) *"
+                              : "Full Address (House, Road, Area) *"
+                          }
+                          value={customerAddress}
+                          onChange={(e) => setCustomerAddress(e.target.value)}
+                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                        />
 
-                          <textarea
-                            required
-                            rows={2}
-                            placeholder={
-                              lang === "bn"
-                                ? "বিস্তারিত ঠিকানা (বাসা, রোড, এলাকা) *"
-                                : "Full Street Address (House, Road, Area) *"
-                            }
-                            value={customerAddress}
-                            onChange={(e) => setCustomerAddress(e.target.value)}
-                            className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
-                          />
+                        <input
+                          type="text"
+                          placeholder={
+                            lang === "bn"
+                              ? "অর্ডার নোট (ঐচ্ছিক)"
+                              : "Order notes (optional)"
+                          }
+                          value={orderNotes}
+                          onChange={(e) => setOrderNotes(e.target.value)}
+                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                        />
 
-                          <input
-                            type="text"
-                            placeholder={
-                              lang === "bn"
-                                ? "অর্ডার নোট (ঐচ্ছিক)"
-                                : "Delivery instructions (optional)"
-                            }
-                            value={orderNotes}
-                            onChange={(e) => setOrderNotes(e.target.value)}
-                            className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
-                          />
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryZone("mymensingh")}
+                            className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              deliveryZone === "mymensingh"
+                                ? t.chipActive
+                                : t.chipIdle
+                            }`}
+                          >
+                            {lang === "bn"
+                              ? `ময়মনসিংহের ভেতরে (৳${deliveryConfig.insideMymensingh})`
+                              : `Inside Mymensingh (৳${deliveryConfig.insideMymensingh})`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeliveryZone("outside")}
+                            className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              deliveryZone === "outside"
+                                ? t.chipActive
+                                : t.chipIdle
+                            }`}
+                          >
+                            {lang === "bn"
+                              ? `ময়মনসিংহের বাইরে (৳${deliveryConfig.outsideMymensingh})`
+                              : `Outside Mymensingh (৳${deliveryConfig.outsideMymensingh})`}
+                          </button>
                         </div>
 
-                        {/* Section 3: Delivery Method */}
-                        <div className={`rounded-2xl p-4 space-y-2.5 ${t.surface}`}>
-                          <h3 className={`font-bold text-xs uppercase tracking-wider ${t.mutedText}`}>
-                            3. {lang === "bn" ? "ডেলিভারি জোন" : "Delivery Method"}
-                          </h3>
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <button
-                              type="button"
-                              onClick={() => setDeliveryZone("mymensingh")}
-                              className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                                deliveryZone === "mymensingh"
-                                  ? t.chipActive
-                                  : t.chipIdle
-                              }`}
-                            >
-                              {lang === "bn"
-                                ? `ময়মনসিংহের ভেতরে (৳${deliveryConfig.insideMymensingh})`
-                                : `Inside Mymensingh (৳${deliveryConfig.insideMymensingh})`}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeliveryZone("outside")}
-                              className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                                deliveryZone === "outside"
-                                  ? t.chipActive
-                                  : t.chipIdle
-                              }`}
-                            >
-                              {lang === "bn"
-                                ? `ময়মনসিংহের বাইরে (৳${deliveryConfig.outsideMymensingh})`
-                                : `Outside Mymensingh (৳${deliveryConfig.outsideMymensingh})`}
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Section 4: Payment Method */}
-                        <div className={`rounded-2xl p-4 space-y-3 ${t.surface}`}>
-                          <h3 className={`font-bold text-xs uppercase tracking-wider ${t.mutedText}`}>
-                            4. {lang === "bn" ? "পেমেন্ট মেথড" : "Payment Method"}
-                          </h3>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="pt-1">
+                          <span
+                            className={`text-xs font-semibold block mb-1.5 ${t.mutedText}`}
+                          >
+                            {lang === "bn"
+                              ? "পেমেন্ট মেথড:"
+                              : "Payment Method:"}
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                             {(
                               [
                                 "Cash on Delivery",
@@ -6458,129 +5808,226 @@ export default function HomeStore() {
                                 key={method}
                                 type="button"
                                 onClick={() => setPaymentMethod(method)}
-                                className={`py-2.5 px-2 rounded-xl text-xs font-bold border transition cursor-pointer flex items-center justify-center gap-1 ${
+                                className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
                                   paymentMethod === method
                                     ? t.chipActive
                                     : t.chipIdle
                                 }`}
                               >
-                                {paymentMethod === method && (
-                                  <Check className="w-3 h-3" />
-                                )}
-                                <span>
-                                  {method === "Cash on Delivery"
-                                    ? "COD"
-                                    : method}
-                                </span>
+                                {method === "Cash on Delivery"
+                                  ? "COD"
+                                  : method}
                               </button>
                             ))}
                           </div>
-
-                          {(isMobileWalletPayment || advancePayableNow > 0) && (
-                            <div
-                              className={`p-3.5 rounded-2xl space-y-2.5 text-xs ${t.surfaceAlt}`}
-                            >
-                              <p className={`font-semibold ${t.bodyText}`}>
-                                {lang === "bn"
-                                  ? `এখন ডেলিভারি চার্জ (৳${advancePayableNow}) পেমেন্ট করুন:`
-                                  : `Pay Delivery Charge Advance (৳${advancePayableNow}):`}
-                              </p>
-                              {isMobileWalletPayment ? (
-                                <p className={`font-semibold ${t.bodyText}`}>
-                                  {paymentMethod} Send Money Number:{" "}
-                                  <span
-                                    className={`font-mono font-bold ${t.titleText}`}
-                                  >
-                                    {activeWalletNumber}
-                                  </span>
-                                </p>
-                              ) : (
-                                <div className={`space-y-0.5 ${t.mutedText}`}>
-                                  <p>
-                                    bKash:{" "}
-                                    <span
-                                      className={`font-mono font-bold ${t.titleText}`}
-                                    >
-                                      {deliveryConfig.bkashNumber ||
-                                        "01782141520"}
-                                    </span>
-                                  </p>
-                                  <p>
-                                    Nagad:{" "}
-                                    <span
-                                      className={`font-mono font-bold ${t.titleText}`}
-                                    >
-                                      {deliveryConfig.nagadNumber ||
-                                        "01782141520"}
-                                    </span>
-                                  </p>
-                                  <p>
-                                    Rocket:{" "}
-                                    <span
-                                      className={`font-mono font-bold ${t.titleText}`}
-                                    >
-                                      {deliveryConfig.rocketNumber ||
-                                        "015339196489"}
-                                    </span>
-                                  </p>
-                                </div>
-                              )}
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <input
-                                  type="tel"
-                                  required={advancePayableNow > 0}
-                                  placeholder={
-                                    lang === "bn"
-                                      ? "সেন্ডার নম্বর (017XXXXXXXX) *"
-                                      : "Sender Number (017XXXXXXXX) *"
-                                  }
-                                  value={senderNumber}
-                                  onChange={(e) =>
-                                    setSenderNumber(e.target.value)
-                                  }
-                                  className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                                />
-                                <input
-                                  type="text"
-                                  required={advancePayableNow > 0}
-                                  placeholder={
-                                    lang === "bn"
-                                      ? "ট্রানজ্যাকশন আইডি (TrxID) *"
-                                      : "Transaction ID (TrxID) *"
-                                  }
-                                  value={trxId}
-                                  onChange={(e) => setTrxId(e.target.value)}
-                                  className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                                />
-                              </div>
-                            </div>
-                          )}
                         </div>
 
-                        {orderError && (
-                          <p className="text-xs text-rose-500 font-medium px-1">
-                            {orderError}
-                          </p>
+                        {(isMobileWalletPayment || advancePayableNow > 0) && (
+                          <div
+                            className={`p-3 rounded-2xl space-y-2 text-xs ${t.surfaceAlt}`}
+                          >
+                            <p className={`font-semibold ${t.bodyText}`}>
+                              {lang === "bn"
+                                ? `এখন ডেলিভারি চার্জ (৳${advancePayableNow}) পেমেন্ট করুন:`
+                                : `Pay Delivery Charge Now (৳${advancePayableNow}):`}
+                            </p>
+                            {isMobileWalletPayment ? (
+  <div className="flex items-center justify-between gap-2">
+    <p className={`font-semibold ${t.bodyText}`}>
+      {paymentMethod} Send Money Number:{" "}
+      <span className={`font-mono font-bold ${t.titleText}`}>
+        {activeWalletNumber}
+      </span>
+    </p>
+    <button
+      type="button"
+      onClick={() => void handleCopyWalletNumber(activeWalletNumber)}
+      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${t.pillBtn}`}
+    >
+      {copiedWallet
+        ? lang === "bn"
+          ? "কপিড ✓"
+          : "Copied ✓"
+        : lang === "bn"
+        ? "কপি"
+        : "Copy"}
+    </button>
+  </div>
+) : (
+  <div className={`space-y-1 ${t.mutedText}`}>
+    {(
+      [
+        ["bKash", deliveryConfig.bkashNumber || "01782141520"],
+        ["Nagad", deliveryConfig.nagadNumber || "01782141520"],
+        ["Rocket", deliveryConfig.rocketNumber || "015339196489"],
+      ] as const
+    ).map(([label, num]) => (
+      <div key={label} className="flex items-center justify-between gap-2">
+        <p>
+          {label}:{" "}
+          <span className={`font-mono font-bold ${t.titleText}`}>{num}</span>
+        </p>
+        <button
+          type="button"
+          onClick={() => void handleCopyWalletNumber(num)}
+          className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${t.pillBtn}`}
+        >
+          {lang === "bn" ? "কপি" : "Copy"}
+        </button>
+      </div>
+    ))}
+  </div>
+)}
+                            <input
+                              type="tel"
+                              required={advancePayableNow > 0}
+                              placeholder={
+                                lang === "bn"
+                                  ? "সেন্ডার মোবাইল নম্বর (017XXXXXXXX) *"
+                                  : "Sender Mobile Number (017XXXXXXXX) *"
+                              }
+                              value={senderNumber}
+                              onChange={(e) => setSenderNumber(e.target.value)}
+                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                            />
+                            <input
+                              type="text"
+                              required={advancePayableNow > 0}
+                              placeholder={
+                                lang === "bn"
+                                  ? "ট্রানজ্যাকশন আইডি (TrxID) *"
+                                  : "Transaction ID (TrxID) *"
+                              }
+                              value={trxId}
+                              onChange={(e) => setTrxId(e.target.value)}
+                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                            />
+                          </div>
                         )}
+                      </div>
+<div className={`rounded-2xl p-4 space-y-2.5 ${t.surface}`}>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={couponCode}
+            onChange={(e) => setCouponCode(e.target.value)}
+            placeholder={
+              lang === "bn"
+                ? "কুপন কোড (যেমন: MAVERON10)"
+                : "Promo code (e.g. MAVERON10)"
+            }
+            className={`flex-1 rounded-xl px-3 py-2 text-xs sm:text-sm outline-none uppercase ${t.input}`}
+          />
+          <button
+            type="button"
+            onClick={handleApplyCoupon}
+            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 ${t.pillBtn}`}
+          >
+            {lang === "bn" ? "অ্যাপ্লাই" : "Apply Coupon"}
+          </button>
+        </div>
 
-                        {/* Section 6: Confirm Order */}
-                        <button
-                          type="submit"
-                          disabled={submittingOrder}
-                          className={`w-full disabled:opacity-50 text-sm font-extrabold py-4 rounded-2xl transition cursor-pointer ${t.silverCta}`}
+        {couponMessage && (
+          <p
+            className={`text-xs font-medium ${
+              appliedCoupon ? "text-emerald-500" : "text-rose-500"
+            }`}
+          >
+            {couponMessage}
+          </p>
+        )}
+      </div>
+                      <div
+                        className={`rounded-2xl p-4 space-y-2 text-sm ${t.surface}`}
+                      >
+                        <div className={`flex justify-between ${t.mutedText}`}>
+                          <span>
+                            {lang === "bn" ? "সাবটোটাল" : "Subtotal"}
+                          </span>
+                          <span className={`font-semibold ${t.titleText}`}>
+                            ৳{subtotal}
+                          </span>
+                        </div>
+                        {couponDiscount > 0 && (
+          <div className="flex justify-between text-emerald-500 font-semibold">
+            <span>
+              {lang === "bn"
+                ? `কুপন ডিসকাউন্ট (${appliedCoupon?.code})`
+                : `Coupon (${appliedCoupon?.code})`}
+            </span>
+            <span>-৳{couponDiscount}</span>
+          </div>
+        )}
+                        <div className={`flex justify-between ${t.mutedText}`}>
+                          <span>
+                            {lang === "bn"
+                              ? "ডেলিভারি চার্জ"
+                              : "Delivery Charge"}
+                          </span>
+                          <span className={`font-semibold ${t.titleText}`}>
+                            {deliveryCharge === 0
+                              ? lang === "bn"
+                                ? "ফ্রি (৳0)"
+                                : "Free (৳0)"
+                              : `৳${deliveryCharge}`}
+                          </span>
+                        </div>
+                        <div
+                          className={`flex justify-between font-bold text-base pt-2 border-t ${t.titleText} ${
+                            isLight ? "border-zinc-200" : "border-zinc-800"
+                          }`}
                         >
-                          {submittingOrder
-                            ? lang === "bn"
-                              ? "অর্ডার প্রসেস হচ্ছে..."
-                              : "Confirming Order..."
-                            : lang === "bn"
-                            ? `৬. অর্ডার কনফার্ম করুন (অগ্রিম ৳${advancePayableNow} | বাকি ৳${codDueAtDelivery})`
-                            : `6. Confirm Order (Pay ৳${advancePayableNow} Now | COD ৳${codDueAtDelivery})`}
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                </div>
+                          <span>
+                            {lang === "bn" ? "সর্বমোট বিল" : "Total Payable"}
+                          </span>
+                          <span>৳{grandTotal}</span>
+                        </div>
+                        <div
+                          className={`pt-2 mt-1 border-t space-y-1.5 text-xs ${
+                            isLight ? "border-zinc-200" : "border-zinc-800"
+                          }`}
+                        >
+                          <div className="flex justify-between font-bold text-amber-600 dark:text-amber-400">
+                            <span>
+                              {lang === "bn"
+                                ? "এখন পরিশোধযোগ্য (ডেলিভারি চার্জ)"
+                                : "Pay Delivery Charge Now"}
+                            </span>
+                            <span>৳{advancePayableNow}</span>
+                          </div>
+                          <div className="flex justify-between font-bold text-emerald-600 dark:text-emerald-400">
+                            <span>
+                              {lang === "bn"
+                                ? "ডেলিভারির সময় বাকি (COD)"
+                                : "Remaining COD on Delivery"}
+                            </span>
+                            <span>৳{codDueAtDelivery}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {orderError && (
+                        <p className="text-xs text-rose-500 font-medium px-1">
+                          {orderError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={submittingOrder}
+                        className={`w-full disabled:opacity-50 font-extrabold py-3.5 rounded-2xl transition shadow-md cursor-pointer ${t.silverCta}`}
+                      >
+                        {submittingOrder
+                          ? lang === "bn"
+                            ? "অর্ডার প্রসেস হচ্ছে..."
+                            : "Placing Order..."
+                          : lang === "bn"
+                          ? `অর্ডার কনফার্ম করুন (অগ্রিম ৳${advancePayableNow} + COD ৳${codDueAtDelivery})`
+                          : `Confirm Order (Pay ৳${advancePayableNow} Now + ৳${codDueAtDelivery} COD)`}
+                      </button>
+                    </form>
+                  )}
+                </>
               )}
             </div>
           </div>
