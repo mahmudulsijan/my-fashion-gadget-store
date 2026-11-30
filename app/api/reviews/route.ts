@@ -10,6 +10,7 @@ const ReviewSchema = new mongoose.Schema(
   {
     productId: { type: String },
     name: { type: String, required: true, trim: true },
+    email: { type: String, trim: true, lowercase: true },
     rating: { type: Number, required: true, min: 1, max: 5, default: 5 },
     comment: { type: String, required: true, trim: true },
     photo: { type: String },
@@ -39,6 +40,7 @@ function formatReview(doc: any) {
     id: String(doc._id),
     productId: doc.productId ? String(doc.productId) : undefined,
     name: String(doc.name || ""),
+    email: doc.email ? String(doc.email) : undefined,
     rating: Number(doc.rating) || 5,
     comment: String(doc.comment || ""),
     photo: doc.photo ? String(doc.photo) : undefined,
@@ -68,7 +70,6 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Storefront always receives ONLY strictly approved reviews
     if (!includeAll) {
       baseConditions.push({ status: "approved" });
     }
@@ -95,6 +96,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     const name = String(body?.name || "").trim();
+    const email = body?.email ? String(body.email).trim().toLowerCase() : undefined;
     const comment = String(body?.comment || "").trim();
     const rating = Math.min(5, Math.max(1, Number(body?.rating) || 5));
 
@@ -105,10 +107,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Storefront submissions always start as pending until admin approves
     const created = await ReviewModel.create({
       productId: body?.productId ? String(body.productId) : undefined,
       name,
+      email,
       rating,
       comment,
       photo: body?.photo ? String(body.photo) : undefined,
@@ -161,6 +163,13 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid review id format" },
+        { status: 400 }
+      );
+    }
+
     const updatePayload: Record<string, unknown> = {
       status: nextStatus,
       ...(nextStatus === "approved"
@@ -168,17 +177,11 @@ export async function PATCH(req: NextRequest) {
         : { approvedAt: null }),
     };
 
-    const updated = mongoose.Types.ObjectId.isValid(id)
-      ? await ReviewModel.findByIdAndUpdate(
-          id,
-          { $set: updatePayload },
-          { new: true }
-        ).lean()
-      : await ReviewModel.findOneAndUpdate(
-          { id },
-          { $set: updatePayload },
-          { new: true }
-        ).lean();
+    const updated = await ReviewModel.findByIdAndUpdate(
+      id,
+      { $set: updatePayload },
+      { new: true }
+    ).lean();
 
     if (!updated) {
       return NextResponse.json(
@@ -219,9 +222,14 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const deleted = mongoose.Types.ObjectId.isValid(id)
-      ? await ReviewModel.findByIdAndDelete(id).lean()
-      : await ReviewModel.findOneAndDelete({ id }).lean();
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid review id format" },
+        { status: 400 }
+      );
+    }
+
+    const deleted = await ReviewModel.findByIdAndDelete(id).lean();
 
     if (!deleted) {
       return NextResponse.json(
