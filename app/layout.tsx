@@ -7,6 +7,7 @@ const plusJakarta = Plus_Jakarta_Sans({
   weight: ["400", "500", "600", "700"],
   variable: "--font-sans",
   display: "swap",
+  preload: true,
 });
 
 const BRAND_NAME = "MAVÉRON";
@@ -66,12 +67,10 @@ const themeInitScript = `
       var isAdminRoute = window.location.pathname.indexOf("/admin") === 0;
       root.setAttribute("data-route", isAdminRoute ? "admin" : "storefront");
 
-      // Storefront theme
       var mode = localStorage.getItem("maveron_theme_mode");
       var resolved = mode === "light" || mode === "night" ? mode : "night";
       root.setAttribute("data-maveron-theme", resolved);
 
-      // Admin theme
       var adminMode = localStorage.getItem("fg_admin_theme_mode");
       var resolvedAdmin =
         adminMode === "day" || adminMode === "night" ? adminMode : "night";
@@ -120,22 +119,18 @@ export default function RootLayout({
         <style
           dangerouslySetInnerHTML={{
             __html: `
-              html[data-route="storefront"][data-maveron-theme="light"],
               html[data-route="storefront"][data-maveron-theme="light"] body {
                 background-color: #F4F4F6 !important;
                 color: #111114 !important;
               }
-              html[data-route="storefront"][data-maveron-theme="night"],
               html[data-route="storefront"][data-maveron-theme="night"] body {
                 background-color: #09090B !important;
                 color: #F4F5F5 !important;
               }
-              html[data-route="admin"][data-admin-theme="day"],
               html[data-route="admin"][data-admin-theme="day"] body {
                 background-color: #F4F5F7 !important;
                 color: #1E293B !important;
               }
-              html[data-route="admin"][data-admin-theme="night"],
               html[data-route="admin"][data-admin-theme="night"] body {
                 background-color: #0B0C0E !important;
                 color: #E4E4E7 !important;

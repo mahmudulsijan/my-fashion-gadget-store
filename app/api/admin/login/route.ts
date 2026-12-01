@@ -4,6 +4,7 @@ import {
   ADMIN_SESSION_COOKIE,
   createAdminSessionToken,
 } from "@/app/lib/adminAuth";
+import { readStaffsFromDisk, verifyStaffPassword } from "@/app/api/staffs/route";
 
 interface RateLimitEntry {
   count: number;
@@ -12,9 +13,24 @@ interface RateLimitEntry {
 
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_FAILED_ATTEMPTS = 6;
-const loginRateLimitMap = new Map<string, RateLimitEntry>();
+const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24; // 24 hours
+
+const globalForLoginRateLimit = globalThis as typeof globalThis & {
+  __maveronAdminLoginRateLimit?: Map<string, RateLimitEntry>;
+};
+
+const loginRateLimitMap =
+  globalForLoginRateLimit.__maveronAdminLoginRateLimit ||
+  new Map<string, RateLimitEntry>();
+globalForLoginRateLimit.__maveronAdminLoginRateLimit = loginRateLimitMap;
+
+function normalizeEnvSecret(value?: string): string {
+  if (!value) return "";
+  return value.replace(/\r?\n/g, "").trim();
+}
 
 function isPasswordMatch(input: string, expected: string): boolean {
+  if (!input || !expected) return false;
   const a = Buffer.from(input, "utf8");
   const b = Buffer.from(expected, "utf8");
   if (a.length !== b.length) return false;
@@ -23,7 +39,9 @@ function isPasswordMatch(input: string, expected: string): boolean {
 
 function getClientKey(req: NextRequest): string {
   const forwarded = req.headers.get("x-forwarded-for") || "";
-  const ip = forwarded.split(",")[0]?.trim() || "local-client";
+  const realIp = req.headers.get("x-real-ip") || "";
+  const ip =
+    forwarded.split(",")[0]?.trim() || realIp.trim() || "local-client";
   return `admin-login:${ip}`;
 }
 
@@ -31,6 +49,7 @@ function checkRateLimit(key: string): { allowed: boolean; retryAfterSec: number 
   const now = Date.now();
   const existing = loginRateLimitMap.get(key);
   if (!existing || now > existing.resetAt) {
+    loginRateLimitMap.delete(key);
     return { allowed: true, retryAfterSec: 0 };
   }
   if (existing.count >= MAX_FAILED_ATTEMPTS) {
@@ -59,27 +78,85 @@ function clearRateLimit(key: string) {
   loginRateLimitMap.delete(key);
 }
 
-function resolveRoleAndActor(password: string): {
+async function resolveRoleAndActor(
+  password: string,
+  emailInput?: string
+): Promise<{
   role: "admin" | "staff";
   adminId: string;
   actorName: string;
-} | null {
-  const adminPassword = process.env.ADMIN_PASSWORD || "";
-  const staffPassword = process.env.STAFF_PASSWORD || "";
+  email?: string;
+  inactiveBlocked?: boolean;
+} | null> {
+  const adminPassword = normalizeEnvSecret(process.env.ADMIN_PASSWORD);
+  const cleanEmail = String(emailInput || "").trim().toLowerCase();
 
-  if (adminPassword && isPasswordMatch(password, adminPassword)) {
+  // 1. Check Admin password (when no staff email is targeted, or admin password matched)
+  if (adminPassword && isPasswordMatch(password, adminPassword) && !cleanEmail) {
     return {
       role: "admin",
-      adminId: process.env.ADMIN_ID || "admin-owner",
-      actorName: process.env.ADMIN_NAME || "Store Owner",
+      adminId: normalizeEnvSecret(process.env.ADMIN_ID) || "admin-owner",
+      actorName: normalizeEnvSecret(process.env.ADMIN_NAME) || "Store Owner",
     };
   }
 
+  // 2. Check Staff account by fixed/allowed email + password
+  if (cleanEmail) {
+    const staffs = await readStaffsFromDisk();
+    const matchedStaff = staffs.find(
+      (st) => st.email.trim().toLowerCase() === cleanEmail
+    );
+
+    if (!matchedStaff) {
+      return null;
+    }
+
+    if (matchedStaff.active === false) {
+      return {
+        role: "staff",
+        adminId: matchedStaff.id,
+        actorName: matchedStaff.name,
+        email: matchedStaff.email,
+        inactiveBlocked: true,
+      };
+    }
+
+    const passwordOk =
+      verifyStaffPassword(password, matchedStaff.passwordHash) ||
+      Boolean(
+        normalizeEnvSecret(process.env.STAFF_PASSWORD) &&
+          isPasswordMatch(password, normalizeEnvSecret(process.env.STAFF_PASSWORD))
+      );
+
+    if (passwordOk) {
+      return {
+        role: "staff",
+        adminId: matchedStaff.id,
+        actorName: matchedStaff.name,
+        email: matchedStaff.email,
+      };
+    }
+
+    return null;
+  }
+
+  // 3. Fallback: Admin password or legacy env STAFF_PASSWORD when email is omitted
+  if (adminPassword && isPasswordMatch(password, adminPassword)) {
+    return {
+      role: "admin",
+      adminId: normalizeEnvSecret(process.env.ADMIN_ID) || "admin-owner",
+      actorName: normalizeEnvSecret(process.env.ADMIN_NAME) || "Store Owner",
+    };
+  }
+
+  const staffPassword = normalizeEnvSecret(process.env.STAFF_PASSWORD);
   if (staffPassword && isPasswordMatch(password, staffPassword)) {
     return {
       role: "staff",
-      adminId: process.env.STAFF_ID || "staff-operations",
-      actorName: process.env.STAFF_NAME || "Order & Inventory Staff",
+      adminId: normalizeEnvSecret(process.env.STAFF_ID) || "staff-operations",
+      actorName:
+        normalizeEnvSecret(process.env.STAFF_NAME) ||
+        "Order & Inventory Staff",
     };
   }
 
@@ -94,7 +171,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        message: `অনেকবার ভুল পাসওয়ার্ড চেষ্টা করা হয়েছে। ${rateCheck.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`,
+        message: `অনেকবার ভুল পাসওয়ার্ড চেষ্টা করা হয়েছে। ${rateCheck.retryAfterSec} সেকেন্ড পর আবার চেষ্টা করুন।`,
       },
       {
         status: 429,
@@ -104,30 +181,48 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
     const password = String(body?.password || "");
+    const email = typeof body?.email === "string" ? body.email : "";
 
     if (!password) {
       recordFailedAttempt(rateKey);
       return NextResponse.json(
-        { success: false, message: "পাসওয়ার্ড দিন" },
+        { success: false, message: "পাসওয়ার্ড দিন" },
         { status: 400 }
       );
     }
 
-    const identity = resolveRoleAndActor(password);
+    const identity = await resolveRoleAndActor(password, email);
     if (!identity) {
       recordFailedAttempt(rateKey);
       return NextResponse.json(
-        { success: false, message: "Invalid admin or staff password" },
+        { success: false, message: "Invalid admin or staff credentials" },
         { status: 401 }
+      );
+    }
+
+    if (identity.inactiveBlocked) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "এই স্টাফ অ্যাকাউন্টটি বর্তমানে নিষ্ক্রিয় (Inactive) করা আছে।",
+        },
+        { status: 403 }
       );
     }
 
     clearRateLimit(rateKey);
 
     const loginTime = new Date().toISOString();
-    const token = createAdminSessionToken();
+    const now = Date.now();
+    const token = createAdminSessionToken(
+      now,
+      identity.role,
+      identity.adminId,
+      identity.actorName
+    );
+
     if (!token) {
       return NextResponse.json(
         { success: false, message: "Admin session secret is not configured" },
@@ -140,10 +235,12 @@ export async function POST(req: NextRequest) {
       message: "Authenticated",
       role: identity.role,
       adminId: identity.adminId,
+      email: identity.email,
       loginTime,
       user: {
         id: identity.adminId,
         name: identity.actorName,
+        email: identity.email,
         role: identity.role,
       },
     });
@@ -153,11 +250,12 @@ export async function POST(req: NextRequest) {
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: 60 * 60 * 24, // 24 hours
+      maxAge: SESSION_MAX_AGE_SECONDS,
     });
 
     return res;
-  } catch {
+  } catch (err) {
+    console.error("POST /api/admin/login error:", err);
     return NextResponse.json(
       { success: false, message: "Login failed" },
       { status: 500 }

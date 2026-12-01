@@ -17,6 +17,15 @@ type IncomingOrderItem = {
   image?: string;
 };
 
+type LeanProductDoc = {
+  _id: mongoose.Types.ObjectId | string;
+  name?: string;
+  price?: number;
+  stock?: number;
+  image?: string;
+  images?: string[];
+};
+
 // Rate limiting & duplicate spam guard config
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
 const MAX_REQUESTS_PER_WINDOW = 4;
@@ -38,6 +47,11 @@ function getClientIp(req: NextRequest): string {
 function isRateLimited(key: string, now: number): boolean {
   const timestamps = rateLimitStore.get(key) || [];
   const recent = timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  if (recent.length === 0) {
+    rateLimitStore.delete(key);
+    rateLimitStore.set(key, [now]);
+    return false;
+  }
   if (recent.length >= MAX_REQUESTS_PER_WINDOW) {
     rateLimitStore.set(key, recent);
     return true;
@@ -189,7 +203,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const orders = await Order.find({}).sort({ createdAt: -1 });
+    const orders = await Order.find({}).sort({ createdAt: -1 }).lean();
     return NextResponse.json({ success: true, orders });
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : "Unknown error";
@@ -217,7 +231,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await connectDB();
     const body = await req.json();
 
     const customerName = String(body?.customerName || "").trim();
@@ -257,26 +270,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const cooldownCutoff = new Date(now - DUPLICATE_COOLDOWN_MS);
-    const recentOrder = await Order.findOne({
-      phone: normalizedPhone,
-      status: { $ne: "Cancelled" },
-      createdAt: { $gte: cooldownCutoff },
-    })
-      .sort({ createdAt: -1 })
-      .lean();
-
-    if (recentOrder) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "An order was recently placed with this phone number. Please wait a few minutes before placing another order.",
-        },
-        { status: 429 }
-      );
-    }
-
     if (!address || address.length < 6) {
       return NextResponse.json(
         { success: false, message: "Valid delivery address is required." },
@@ -298,9 +291,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const sanitizedItems = [];
-    let verifiedSubtotal = 0;
-
     for (const item of rawItems) {
       const pid = item?.productId ? String(item.productId).trim() : "";
       if (!pid || !mongoose.Types.ObjectId.isValid(pid)) {
@@ -312,8 +302,50 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+    }
 
-      const dbProduct = await Product.findById(pid).lean();
+    await connectDB();
+
+    const cooldownCutoff = new Date(now - DUPLICATE_COOLDOWN_MS);
+    const recentOrder = await Order.findOne({
+      phone: normalizedPhone,
+      status: { $ne: "Cancelled" },
+      createdAt: { $gte: cooldownCutoff },
+    })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    if (recentOrder) {
+      return NextResponse.json(
+        {
+          success: false,
+          message:
+            "An order was recently placed with this phone number. Please wait a few minutes before placing another order.",
+        },
+        { status: 429 }
+      );
+    }
+
+    const uniquePids = Array.from(
+      new Set(rawItems.map((i) => String(i.productId).trim()))
+    );
+
+    const dbProducts = (await Product.find({ _id: { $in: uniquePids } })
+      .select("_id name price stock image images")
+      .lean()) as LeanProductDoc[];
+
+    const productMap = new Map<string, LeanProductDoc>();
+    for (const p of dbProducts) {
+      productMap.set(String(p._id), p);
+    }
+
+    const sanitizedItems = [];
+    let verifiedSubtotal = 0;
+
+    for (const item of rawItems) {
+      const pid = String(item?.productId || "").trim();
+      const dbProduct = productMap.get(pid);
+
       if (!dbProduct) {
         return NextResponse.json(
           {
@@ -441,11 +473,11 @@ export async function POST(req: NextRequest) {
 
     const order = await Order.create(orderPayload);
 
-    await Promise.all(
+    await Promise.allSettled(
       sanitizedItems.map((item) =>
         Product.findByIdAndUpdate(item.productId, {
           $inc: { stock: -item.quantity },
-        }).catch(() => null)
+        })
       )
     );
 

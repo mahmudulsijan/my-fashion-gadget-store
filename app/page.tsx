@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ShoppingBag,
@@ -922,25 +922,28 @@ export default function HomeStore() {
       : "bg-zinc-900 border border-zinc-700 text-white focus-within:border-zinc-400",
   };
 
-  const catLabelText = (label: string) =>
-    isMounted && lang === "bn" ? CATEGORY_BN[label] || label : label;
+  const catLabelText = useCallback(
+    (label: string) =>
+      isMounted && lang === "bn" ? CATEGORY_BN[label] || label : label,
+    [isMounted, lang]
+  );
 
-  const notify = (msg: string) => {
+  const notify = useCallback((msg: string) => {
     setToastMessage(msg);
     window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 2600);
-  };
+  }, []);
 
-  const rememberCurrentScroll = () => {
+  const rememberCurrentScroll = useCallback(() => {
     try {
       sessionStorage.setItem(SCROLL_STORAGE_KEY, String(window.scrollY));
     } catch {
       // ignore
     }
-  };
+  }, []);
 
-  const syncReviewsFromApi = async () => {
+  const syncReviewsFromApi = useCallback(async () => {
     try {
       const res = await fetch(`/api/reviews?t=${Date.now()}`, {
         cache: "no-store",
@@ -971,7 +974,7 @@ export default function HomeStore() {
     } catch {
       setReviews([]);
     }
-  };
+  }, []);
 
   useEffect(() => {
     const initialTheme = readInitialTheme();
@@ -1031,7 +1034,7 @@ export default function HomeStore() {
     }
 
     void syncReviewsFromApi();
-  }, []);
+  }, [syncReviewsFromApi]);
 
   const toggleLanguage = () => {
     const next: Lang = lang === "en" ? "bn" : "en";
@@ -1557,7 +1560,7 @@ export default function HomeStore() {
     return () => {
       cancelled = true;
     };
-  }, [lang, customerDistrict, customerAddress]);
+  }, [lang, customerDistrict, customerAddress, notify]);
 
   const openAccountModal = () => {
     setLoginError("");
@@ -2079,24 +2082,27 @@ export default function HomeStore() {
     );
   };
 
-  const toggleWishlist = (product: Product) => {
-    setWishlist((prev) => {
-      const exists = prev.includes(product.id);
-      const next = exists
-        ? prev.filter((item) => item !== product.id)
-        : [...prev, product.id];
-      notify(
-        exists
-          ? lang === "bn"
-            ? `"${product.name}" উইশলিস্ট থেকে সরানো হয়েছে`
-            : `Removed "${product.name}" from wishlist`
-          : lang === "bn"
-          ? `"${product.name}" উইশলিস্টে সেভ হয়েছে`
-          : `Saved "${product.name}" to wishlist`
-      );
-      return next;
-    });
-  };
+  const toggleWishlist = useCallback(
+    (product: Product) => {
+      setWishlist((prev) => {
+        const exists = prev.includes(product.id);
+        const next = exists
+          ? prev.filter((item) => item !== product.id)
+          : [...prev, product.id];
+        notify(
+          exists
+            ? lang === "bn"
+              ? `"${product.name}" উইশলিস্ট থেকে সরানো হয়েছে`
+              : `Removed "${product.name}" from wishlist`
+            : lang === "bn"
+            ? `"${product.name}" উইশলিস্টে সেভ হয়েছে`
+            : `Saved "${product.name}" to wishlist`
+        );
+        return next;
+      });
+    },
+    [lang, notify]
+  );
 
   const flashSaleCount = useMemo(() => {
     return products.filter((p) => isFlashSaleProduct(p)).length;
@@ -2125,6 +2131,7 @@ export default function HomeStore() {
   }, [quickViewProduct, products]);
 
   const filteredProducts = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
     const list = products.filter((p) => {
       if (showWishlistOnly && !wishlist.includes(p.id)) return false;
       if (flashSaleOnly && !isFlashSaleProduct(p)) return false;
@@ -2140,10 +2147,10 @@ export default function HomeStore() {
           : selectedCategory === "all" || p.category === selectedCategory;
 
       const matchesSearch =
-        !searchQuery.trim() ||
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (p.specs && p.specs.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        p.subCategory.toLowerCase().includes(searchQuery.toLowerCase());
+        !query ||
+        p.name.toLowerCase().includes(query) ||
+        (p.specs && p.specs.toLowerCase().includes(query)) ||
+        p.subCategory.toLowerCase().includes(query);
 
       return matchesCat && matchesSub && matchesSearch;
     });
@@ -2178,139 +2185,137 @@ export default function HomeStore() {
     sortBy,
   ]);
 
-  const addToCart = (product: Product, openDrawer = true) => {
-    if (typeof product.stock === "number" && product.stock <= 0) {
-      notify(
-        lang === "bn"
-          ? `"${product.name}" বর্তমানে স্টকে নেই`
-          : `"${product.name}" is currently out of stock`
-      );
-      return;
-    }
-
-    const chosenSize =
-      product.category === "fashion" && product.sizes && product.sizes.length > 0
-        ? selectedSizes[product.id] || product.sizes[0]
-        : undefined;
-    const chosenColor =
-      product.colors && product.colors.length > 0
-        ? selectedColors[product.id] || product.colors[0]
-        : undefined;
-
-    setCart((prev) => {
-      const existingIndex = prev.findIndex(
-        (item) =>
-          item.product.id === product.id &&
-          item.selectedOption === chosenSize &&
-          item.selectedColor === chosenColor
-      );
-      if (existingIndex > -1) {
-        const currentQty = prev[existingIndex].quantity;
-        if (
-          typeof product.stock === "number" &&
-          currentQty + 1 > product.stock
-        ) {
-          notify(
-            lang === "bn"
-              ? `"${product.name}"-এর সর্বোচ্চ স্টক (${product.stock}টি) পর্যন্ত নেওয়া যাবে`
-              : `Maximum available stock (${product.stock}) reached for "${product.name}"`
-          );
-          return prev;
-        }
-        const updated = [...prev];
-        updated[existingIndex] = {
-          ...updated[existingIndex],
-          quantity: currentQty + 1,
-        };
-        return updated;
+  const addToCart = useCallback(
+    (product: Product, openDrawer = true) => {
+      if (typeof product.stock === "number" && product.stock <= 0) {
+        notify(
+          lang === "bn"
+            ? `"${product.name}" বর্তমানে স্টকে নেই`
+            : `"${product.name}" is currently out of stock`
+        );
+        return;
       }
-      return [
-        ...prev,
-        {
-          product,
-          quantity: 1,
-          selectedOption: chosenSize,
-          selectedColor: chosenColor,
-        },
-      ];
-    });
 
-    setOrderError("");
-    setOrderSuccess(false);
-    notify(
-      lang === "bn"
-        ? `"${product.name}" কার্টে যোগ হয়েছে`
-        : `Added "${product.name}" to bag`
-    );
-    if (openDrawer) {
-      setIsCartOpen(true);
-      setActiveBottomTab("cart");
-      appendTimelineEvent("checkout_started", {
-        productId: product.id,
-        checkoutAt: new Date().toISOString(),
-      });
-    }
-  };
+      const chosenSize =
+        product.category === "fashion" &&
+        product.sizes &&
+        product.sizes.length > 0
+          ? selectedSizes[product.id] || product.sizes[0]
+          : undefined;
+      const chosenColor =
+        product.colors && product.colors.length > 0
+          ? selectedColors[product.id] || product.colors[0]
+          : undefined;
 
-  const updateQty = (index: number, delta: number) => {
-    setCart((prev) =>
-      prev
-        .map((item, i) => {
-          if (i !== index) return item;
-          const nextQty = item.quantity + delta;
+      setCart((prev) => {
+        const existingIndex = prev.findIndex(
+          (item) =>
+            item.product.id === product.id &&
+            item.selectedOption === chosenSize &&
+            item.selectedColor === chosenColor
+        );
+        if (existingIndex > -1) {
+          const currentQty = prev[existingIndex].quantity;
           if (
-            delta > 0 &&
-            typeof item.product.stock === "number" &&
-            nextQty > item.product.stock
+            typeof product.stock === "number" &&
+            currentQty + 1 > product.stock
           ) {
             notify(
               lang === "bn"
-                ? `"${item.product.name}"-এর স্টক সীমা ${item.product.stock}টি`
-                : `Stock limit is ${item.product.stock} for "${item.product.name}"`
+                ? `"${product.name}"-এর সর্বোচ্চ স্টক (${product.stock}টি) পর্যন্ত নেওয়া যাবে`
+                : `Maximum available stock (${product.stock}) reached for "${product.name}"`
             );
-            return item;
+            return prev;
           }
-          return { ...item, quantity: nextQty };
-        })
-        .filter((item) => item.quantity > 0)
-    );
-  };
+          const updated = [...prev];
+          updated[existingIndex] = {
+            ...updated[existingIndex],
+            quantity: currentQty + 1,
+          };
+          return updated;
+        }
+        return [
+          ...prev,
+          {
+            product,
+            quantity: 1,
+            selectedOption: chosenSize,
+            selectedColor: chosenColor,
+          },
+        ];
+      });
 
-  const removeItem = (index: number) => {
-    setCart((prev) => prev.filter((_, i) => i !== index));
-  };
-
-  const subtotal = cart.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0
+      setOrderError("");
+      setOrderSuccess(false);
+      notify(
+        lang === "bn"
+          ? `"${product.name}" কার্টে যোগ হয়েছে`
+          : `Added "${product.name}" to bag`
+      );
+      if (openDrawer) {
+        setIsCartOpen(true);
+        setActiveBottomTab("cart");
+        appendTimelineEvent("checkout_started", {
+          productId: product.id,
+          checkoutAt: new Date().toISOString(),
+        });
+      }
+    },
+    [lang, notify, selectedColors, selectedSizes]
   );
 
-  // Recalculate percentage coupon dynamically if subtotal changes
-  useEffect(() => {
-    if (!appliedCoupon) return;
-    if (subtotal <= 0) {
-      setAppliedCoupon(null);
-      setCouponMessage("");
-      return;
+  const updateQty = useCallback(
+    (index: number, delta: number) => {
+      setCart((prev) =>
+        prev
+          .map((item, i) => {
+            if (i !== index) return item;
+            const nextQty = item.quantity + delta;
+            if (
+              delta > 0 &&
+              typeof item.product.stock === "number" &&
+              nextQty > item.product.stock
+            ) {
+              notify(
+                lang === "bn"
+                  ? `"${item.product.name}"-এর স্টক সীমা ${item.product.stock}টি`
+                  : `Stock limit is ${item.product.stock} for "${item.product.name}"`
+              );
+              return item;
+            }
+            return { ...item, quantity: nextQty };
+          })
+          .filter((item) => item.quantity > 0)
+      );
+    },
+    [lang, notify]
+  );
+
+  const removeItem = useCallback((index: number) => {
+    setCart((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const { subtotal, totalCartCount } = useMemo(() => {
+    let sub = 0;
+    let count = 0;
+    for (const item of cart) {
+      sub += item.product.price * item.quantity;
+      count += item.quantity;
     }
+    return { subtotal: sub, totalCartCount: count };
+  }, [cart]);
+
+  const couponDiscount = useMemo(() => {
+    if (!appliedCoupon || subtotal <= 0) return 0;
     if (
       appliedCoupon.type === "percentage" &&
       typeof appliedCoupon.value === "number"
     ) {
-      const nextAmt = Math.min(
+      return Math.min(
         subtotal,
         Math.round((subtotal * appliedCoupon.value) / 100)
       );
-      if (nextAmt !== appliedCoupon.discountAmount) {
-        setAppliedCoupon((prev) =>
-          prev ? { ...prev, discountAmount: nextAmt } : null
-        );
-      }
     }
-  }, [subtotal, appliedCoupon]);
-
-  const couponDiscount = useMemo(() => {
-    if (!appliedCoupon || subtotal <= 0) return 0;
     return Math.min(Math.max(0, appliedCoupon.discountAmount), subtotal);
   }, [appliedCoupon, subtotal]);
 
@@ -2331,7 +2336,6 @@ export default function HomeStore() {
       : deliveryConfig.outsideMymensingh;
 
   const grandTotal = discountedSubtotal + deliveryCharge;
-  const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const advancePayableNow = Math.min(grandTotal, deliveryCharge);
   const codDueAtDelivery = Math.max(0, grandTotal - advancePayableNow);
@@ -2350,9 +2354,11 @@ export default function HomeStore() {
 
   // Validate coupon controlled from Admin Panel (/api/coupons/validate)
   const handleApplyCoupon = async () => {
-    const cleaned = couponCode.trim().toUpperCase();
+    const cleaned = couponCode.trim().toUpperCase().replace(/\s+/g, "");
     if (!cleaned) {
-      setCouponMessage(lang === "bn" ? "কুপন কোড লিখুন।" : "Enter a coupon code.");
+      setCouponMessage(
+        lang === "bn" ? "কুপন কোড লিখুন।" : "Enter a coupon code."
+      );
       return;
     }
 
@@ -2363,20 +2369,35 @@ export default function HomeStore() {
       const res = await fetch("/api/coupons/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: cleaned, subtotal }),
+        body: JSON.stringify({
+          code: cleaned,
+          subtotal,
+          deliveryCharge,
+          advancePaidNow: advancePayableNow,
+        }),
       });
 
       const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.valid && data?.coupon) {
+      const isCouponOk = Boolean(
+        res.ok && (data?.success || data?.valid) && data?.coupon
+      );
+
+      if (isCouponOk) {
+        const c = data.coupon;
         const discountAmt = Math.min(
           subtotal,
-          Math.max(0, Number(data.coupon.discountAmount || 0))
+          Math.max(0, Number(c.discountAmount ?? 0))
         );
+        const resolvedType =
+          c.type === "percentage" || c.discountType === "percentage"
+            ? "percentage"
+            : "fixed";
+        const rawVal = c.value ?? c.discountValue;
+
         setAppliedCoupon({
-          code: String(data.coupon.code || cleaned).toUpperCase(),
-          type: data.coupon.type,
-          value:
-            data.coupon.value !== undefined ? Number(data.coupon.value) : undefined,
+          code: String(c.code || cleaned).toUpperCase(),
+          type: resolvedType,
+          value: rawVal !== undefined ? Number(rawVal) : undefined,
           discountAmount: discountAmt,
         });
         setCouponMessage(
@@ -2697,6 +2718,7 @@ export default function HomeStore() {
               <img
                 src={LOGO_SRC}
                 alt={BRAND_NAME}
+                decoding="sync"
                 className="h-7 sm:h-9 w-auto max-w-[36px] sm:max-w-none object-contain rounded-md shrink-0"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).style.display = "none";
@@ -2925,6 +2947,8 @@ export default function HomeStore() {
                         <img
                           src={item.image}
                           alt={item.name}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
                       </div>
@@ -2983,6 +3007,7 @@ export default function HomeStore() {
           <img
             src={HERO_BANNER_SRC}
             alt={`${BRAND_NAME} Hero Banner`}
+            decoding="sync"
             className="absolute inset-0 w-full h-full object-cover object-center z-0"
             onError={(e) => {
               const img = e.currentTarget as HTMLImageElement;
@@ -3000,6 +3025,7 @@ export default function HomeStore() {
               <img
                 src={LOGO_SRC}
                 alt={`${BRAND_NAME} Logo`}
+                decoding="sync"
                 className="w-9 h-9 sm:w-11 sm:h-11 md:w-13 md:h-13 object-contain rounded-xl bg-zinc-950/90 p-1.5 border border-white/25 shadow-md"
                 onError={(e) => {
                   const img = e.currentTarget as HTMLImageElement;
@@ -3178,6 +3204,8 @@ export default function HomeStore() {
                   <img
                     src={catItem.image}
                     alt={catItem.title}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                   />
                   <span
@@ -3425,7 +3453,7 @@ export default function HomeStore() {
                 : "space-y-4"
             }
           >
-            {filteredProducts.map((product) => {
+            {filteredProducts.map((product, prodIdx) => {
               const isLiked = isMounted && wishlist.includes(product.id);
               const discountPct =
                 getDiscountPercent(product.price, product.oldPrice) ||
@@ -3495,6 +3523,8 @@ export default function HomeStore() {
                         key={`${product.id}-${activeImage}`}
                         src={activeImage}
                         alt={product.name}
+                        loading={prodIdx < 3 ? "eager" : "lazy"}
+                        decoding="async"
                         className="w-full h-full object-contain group-hover:scale-105 transition duration-300"
                       />
                     </Link>
@@ -3788,6 +3818,8 @@ export default function HomeStore() {
                     <img
                       src={rel.image}
                       alt={rel.name}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -3990,6 +4022,8 @@ export default function HomeStore() {
                       <img
                         src={rev.photo}
                         alt={`${rev.name} product review`}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover"
                       />
                     </div>
@@ -4073,6 +4107,8 @@ export default function HomeStore() {
               <img
                 src={LOGO_SRC}
                 alt={BRAND_NAME}
+                loading="lazy"
+                decoding="async"
                 className="h-9 w-auto object-contain rounded-md"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).style.display = "none";
@@ -5099,6 +5135,8 @@ export default function HomeStore() {
                               <img
                                 src={item.image}
                                 alt={item.name}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-11 h-11 rounded-xl object-cover shrink-0"
                               />
                               <div className="min-w-0">
@@ -5279,6 +5317,8 @@ export default function HomeStore() {
                   <img
                     src={LOGO_SRC}
                     alt={BRAND_NAME}
+                    loading="lazy"
+                    decoding="async"
                     className="h-12 w-auto object-contain mb-1.5"
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).style.display =
@@ -5711,6 +5751,8 @@ export default function HomeStore() {
                       quickViewProduct.colors?.[0]
                   )}
                   alt={quickViewProduct.name}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -5861,6 +5903,8 @@ export default function HomeStore() {
                         <img
                           src={rel.image}
                           alt={rel.name}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
                       </div>
@@ -6026,6 +6070,8 @@ export default function HomeStore() {
                             <img
                               src={itemThumb}
                               alt={item.product.name}
+                              loading="lazy"
+                              decoding="async"
                               className="w-14 h-14 rounded-xl object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
                             />
                             <div className="min-w-0">

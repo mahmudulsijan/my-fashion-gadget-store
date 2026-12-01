@@ -50,7 +50,14 @@ export async function GET() {
   try {
     await connectDB();
     const products = await Product.find({}).sort({ createdAt: -1 }).lean();
-    return NextResponse.json({ success: true, products });
+    return NextResponse.json(
+      { success: true, products },
+      {
+        headers: {
+          "Cache-Control": "no-store, must-revalidate",
+        },
+      }
+    );
   } catch (error) {
     console.error("GET /api/products error:", error);
     return NextResponse.json(

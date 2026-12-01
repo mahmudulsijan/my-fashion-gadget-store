@@ -34,7 +34,7 @@ const CouponSchema = new Schema<ICoupon>(
     discountValue: {
       type: Number,
       required: true,
-      min: 0,
+      min: 0.01,
     },
     minOrderAmount: {
       type: Number,
@@ -67,6 +67,10 @@ const CouponSchema = new Schema<ICoupon>(
   },
   { timestamps: true }
 );
+
+if (process.env.NODE_ENV !== "production" && mongoose.models.Coupon) {
+  delete mongoose.models.Coupon;
+}
 
 export const Coupon: Model<ICoupon> =
   mongoose.models.Coupon || mongoose.model<ICoupon>("Coupon", CouponSchema);
