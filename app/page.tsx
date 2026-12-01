@@ -2771,40 +2771,68 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
           </div>
         </div>
       )}
-
-      {/* Responsive Hero Banner */}
+{/* Responsive Hero Banner */}
       <section className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-8">
         <div
           suppressHydrationWarning
-          className={`relative w-full h-[210px] sm:h-[280px] md:h-[340px] lg:h-[390px] rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl border ${
+          className={`relative w-full h-[260px] sm:h-[330px] md:h-[390px] lg:h-[440px] rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl border ${
             isLight
               ? "bg-[#09090B] border-zinc-300"
               : "bg-[#09090B] border-zinc-800"
           }`}
         >
+          {/* Background Image */}
           <img
             src={HERO_BANNER_SRC}
-            alt="MAVÉRON Hero Banner"
-            className="w-full h-full object-cover object-center"
+            alt={`${BRAND_NAME} Hero Banner`}
+            className="absolute inset-0 w-full h-full object-cover object-center z-0"
             onError={(e) => {
-              (e.currentTarget as HTMLImageElement).src = LOGIN_SILK_BG_SRC;
+              const img = e.currentTarget as HTMLImageElement;
+              if (!img.dataset.fallbackApplied) {
+                img.dataset.fallbackApplied = "1";
+                img.src = LOGIN_SILK_BG_SRC;
+              }
             }}
           />
 
-          <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/15 to-black/10 pointer-events-none" />
+          {/* Subtle Bottom-Left Gradient Overlay so Top & Center View Stays Clear */}
+          <div className="absolute inset-0 z-10 bg-gradient-to-tr from-black/85 via-black/30 to-transparent pointer-events-none" />
 
-          <div className="absolute bottom-3.5 left-4 sm:bottom-6 sm:left-8 md:left-10 z-10">
-            <button
-              type="button"
-              suppressHydrationWarning
-              onClick={() => jumpToCatalog({ cat: "all", sub: "all" })}
-              className="inline-flex items-center gap-1.5 bg-gradient-to-b from-zinc-100 via-zinc-200 to-zinc-400 hover:brightness-105 active:scale-[0.99] text-zinc-950 text-xs sm:text-sm font-extrabold px-4 sm:px-6 py-1.5 sm:py-2.5 rounded-full shadow-lg border border-white/60 transition cursor-pointer"
-            >
-              <span suppressHydrationWarning>
-                {isMounted && lang === "bn" ? "এখনই কিনুন" : "Shop Now"}
-              </span>
-              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
+          {/* Bottom-Left Block with Center-Aligned Logo Above Tagline & Shop Now */}
+          <div className="relative z-20 h-full w-full flex flex-col justify-end items-start px-4 sm:px-8 md:px-11 pb-4 sm:pb-6 md:pb-8">
+            <div className="flex flex-col items-center text-center gap-1.5 sm:gap-2">
+              {/* 1. Logo Centered Directly Above Text */}
+              <img
+                src={LOGO_SRC}
+                alt={`${BRAND_NAME} Logo`}
+                className="w-9 h-9 sm:w-11 sm:h-11 md:w-13 md:h-13 object-contain rounded-xl bg-zinc-950/90 p-1.5 border border-white/25 shadow-md"
+                onError={(e) => {
+                  const img = e.currentTarget as HTMLImageElement;
+                  img.style.display = "none";
+                }}
+              />
+
+              {/* 2. Tagline: ELEVATE YOUR EVERYDAY */}
+              <p
+                suppressHydrationWarning
+                className="text-[10px] sm:text-xs md:text-sm font-bold tracking-[0.16em] sm:tracking-[0.2em] text-white uppercase drop-shadow leading-tight"
+              >
+                {BRAND_TAGLINE}
+              </p>
+
+              {/* 3. Functional Shop Now Button */}
+              <button
+                type="button"
+                suppressHydrationWarning
+                onClick={() => jumpToCatalog({ cat: "all", sub: "all" })}
+                className="mt-0.5 inline-flex items-center gap-1.5 bg-gradient-to-b from-zinc-100 via-zinc-200 to-zinc-400 hover:brightness-105 active:scale-[0.99] text-zinc-950 text-[11px] sm:text-xs md:text-sm font-extrabold px-4 sm:px-5 py-1.5 sm:py-2 rounded-full shadow-lg border border-white/60 transition cursor-pointer"
+              >
+                <span suppressHydrationWarning>
+                  {isMounted && lang === "bn" ? "এখনই কিনুন" : "Shop Now"}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -3255,13 +3283,13 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                         }`
                   }
                 >
-                  <div
+<div
                     className={
                       viewMode === "grid"
-                        ? `relative aspect-square rounded-xl sm:rounded-2xl overflow-hidden w-full ${
+                        ? `relative aspect-square rounded-xl sm:rounded-2xl overflow-hidden w-full p-2 sm:p-3 flex items-center justify-center ${
                             isLight ? "bg-zinc-100" : "bg-zinc-900"
                           }`
-                        : `relative w-full sm:w-44 aspect-square rounded-2xl overflow-hidden shrink-0 ${
+                        : `relative w-full sm:w-44 aspect-square rounded-2xl overflow-hidden shrink-0 p-2 flex items-center justify-center ${
                             isLight ? "bg-zinc-100" : "bg-zinc-900"
                           }`
                     }
@@ -3275,14 +3303,14 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                         key={`${product.id}-${activeImage}`}
                         src={activeImage}
                         alt={product.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                        className="w-full h-full object-contain group-hover:scale-105 transition duration-300"
                       />
                     </Link>
 
-                    <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-10 flex flex-wrap items-center gap-1 sm:gap-1.5 max-w-[72%]">
+                    <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-10 flex flex-wrap items-center gap-1 max-w-[72%]">
                       {discountPct && (
                         <span
-                          className={`text-[10px] sm:text-[11px] font-extrabold px-2 py-0.5 sm:py-1 rounded-full ${
+                          className={`text-[10px] sm:text-[11px] font-extrabold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full ${
                             isFilteredCollectionView || product.flashSale?.enabled
                               ? "bg-rose-600 text-white"
                               : isLight
@@ -3293,11 +3321,13 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           -{discountPct}%
                         </span>
                       )}
+
                       {product.badge && !isFilteredCollectionView && (
-                        <span className="bg-black/80 text-zinc-100 text-[11px] font-semibold px-2.5 py-1 rounded-full">
+                        <span className="hidden sm:inline-flex bg-black/80 text-zinc-100 text-[11px] font-semibold px-2.5 py-1 rounded-full">
                           {product.badge}
                         </span>
                       )}
+
                       {!isFilteredCollectionView && (
                         <span
                           suppressHydrationWarning
@@ -3305,8 +3335,8 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                             isOutOfStock
                               ? "bg-rose-600 text-white"
                               : isLight
-                              ? "bg-white/90 text-zinc-900 border border-zinc-200"
-                              : "bg-zinc-900/90 text-zinc-200 border border-zinc-700"
+                              ? "hidden sm:inline-flex bg-white/90 text-zinc-900 border border-zinc-200"
+                              : "hidden sm:inline-flex bg-zinc-900/90 text-zinc-200 border border-zinc-700"
                           }`}
                         >
                           {isOutOfStock
@@ -3320,12 +3350,12 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       )}
                     </div>
 
-                    <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex flex-col gap-1.5 sm:gap-2">
+                    <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex flex-col gap-1.5">
                       <button
                         type="button"
                         onClick={() => toggleWishlist(product)}
                         aria-label="Wishlist"
-                        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
+                        className={`w-7 h-7 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
                           isLight
                             ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100 shadow-2xs"
                             : "bg-zinc-900/95 border border-zinc-700 hover:bg-zinc-800"
@@ -3333,9 +3363,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       >
                         <Heart
                           className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
-                            isLiked
-                              ? "fill-rose-500 text-rose-500"
-                              : t.mutedText
+                            isLiked ? "fill-rose-500 text-rose-500" : t.mutedText
                           }`}
                         />
                       </button>
@@ -3345,7 +3373,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           type="button"
                           onClick={() => setQuickViewProduct(product)}
                           aria-label="Quick View"
-                          className={`w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
+                          className={`hidden sm:flex w-9 h-9 rounded-full items-center justify-center transition cursor-pointer ${
                             isLight
                               ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100"
                               : "bg-zinc-900/95 border border-zinc-700 hover:bg-zinc-800"
