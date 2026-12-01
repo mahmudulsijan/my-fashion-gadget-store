@@ -36,6 +36,7 @@ import {
   KeyRound,
   Wallet,
   Settings,
+  Lock,
 } from "lucide-react";
 
 type FlashSaleConfig = {
@@ -78,6 +79,7 @@ type CustomerProfile = {
   district: string;
   address: string;
   provider?: "email" | "phone" | "google" | "facebook" | "otp";
+  hasPassword?: boolean;
   verified?: boolean;
   lastActiveAt?: string;
 };
@@ -105,6 +107,13 @@ type DeliveryConfig = {
   rocketNumber: string;
 };
 
+type AppliedCouponInfo = {
+  code: string;
+  type?: "fixed" | "percentage";
+  value?: number;
+  discountAmount: number;
+};
+
 type SimpleReview = {
   id: string;
   productId?: string;
@@ -130,6 +139,7 @@ type AccountSubSection =
   | "reviews"
   | "addresses"
   | "profile"
+  | "password"
   | "settings";
 
 const BRAND_NAME = "MAVÉRON";
@@ -758,13 +768,16 @@ export default function HomeStore() {
   const [reviewText, setReviewText] = useState("");
   const [reviewPhoto, setReviewPhoto] = useState<string>("");
   const [uploadingReviewPhoto, setUploadingReviewPhoto] = useState(false);
-const [couponCode, setCouponCode] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState<{
-    code: string;
-    discountAmount: number;
-  } | null>(null);
+
+  // Admin-controlled Coupon States
+  const [couponCode, setCouponCode] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponInfo | null>(
+    null
+  );
   const [couponMessage, setCouponMessage] = useState("");
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [copiedWallet, setCopiedWallet] = useState(false);
+
   // Delivery & Wallet Config synced from Admin Settings
   const [deliveryConfig, setDeliveryConfig] = useState<DeliveryConfig>(
     DEFAULT_DELIVERY_CONFIG
@@ -783,12 +796,19 @@ const [couponCode, setCouponCode] = useState("");
   const [userOrders, setUserOrders] = useState<UserOrderRecord[]>([]);
   const [loadingUserOrders, setLoadingUserOrders] = useState(false);
 
-  // Profile / Address / Settings editable fields
+  // Profile / Address / Password Setup States
   const [profileNameInput, setProfileNameInput] = useState("");
   const [profilePhoneInput, setProfilePhoneInput] = useState("");
   const [profileDistrictInput, setProfileDistrictInput] = useState("Mymensingh");
   const [profileAddressInput, setProfileAddressInput] = useState("");
   const [accountSavedNotice, setAccountSavedNotice] = useState("");
+
+  const [newPasswordInput, setNewPasswordInput] = useState("");
+  const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState("");
+  const [showNewPasswordInput, setShowNewPasswordInput] = useState(false);
+  const [savingPasswordSetup, setSavingPasswordSetup] = useState(false);
+  const [passwordSetupError, setPasswordSetupError] = useState("");
+  const [passwordSetupSuccess, setPasswordSetupSuccess] = useState("");
 
   const [authMode, setAuthMode] = useState<AuthMode>("login");
 
@@ -891,6 +911,15 @@ const [couponCode, setCouponCode] = useState("");
     navBg: isLight
       ? "bg-white/95 backdrop-blur-md border border-zinc-200 shadow-xl"
       : "bg-[#121216]/95 backdrop-blur-md border border-zinc-800 shadow-2xl",
+    authCard: isLight
+      ? "bg-white text-[#111114] border border-zinc-200 shadow-2xl"
+      : "bg-[#121216] text-white border border-zinc-800 shadow-2xl",
+    authPanel: isLight
+      ? "bg-zinc-50 border border-zinc-200"
+      : "bg-[#09090B]/85 border border-zinc-800",
+    authField: isLight
+      ? "bg-zinc-100 border border-zinc-300 text-[#111114] focus-within:border-zinc-900"
+      : "bg-zinc-900 border border-zinc-700 text-white focus-within:border-zinc-400",
   };
 
   const catLabelText = (label: string) =>
@@ -911,7 +940,7 @@ const [couponCode, setCouponCode] = useState("");
     }
   };
 
-const syncReviewsFromApi = async () => {
+  const syncReviewsFromApi = async () => {
     try {
       const res = await fetch(`/api/reviews?t=${Date.now()}`, {
         cache: "no-store",
@@ -1356,6 +1385,7 @@ const syncReviewsFromApi = async () => {
           district: profile.district,
           address: profile.address,
           provider: profile.provider || "email",
+          hasPassword: Boolean(profile.hasPassword),
           verified: true,
           lastActiveAt: activeTimestamp,
         }),
@@ -1370,6 +1400,10 @@ const syncReviewsFromApi = async () => {
 
     const stampedProfile: CustomerProfile = {
       ...profile,
+      hasPassword:
+        profile.hasPassword !== undefined
+          ? profile.hasPassword
+          : profile.provider === "email",
       lastActiveAt: new Date().toISOString(),
     };
 
@@ -1455,15 +1489,17 @@ const syncReviewsFromApi = async () => {
           district: customerDistrict || "Mymensingh",
           address: customerAddress || "",
           provider: "google",
+          hasPassword: false,
           verified: true,
         });
         cleanUrl();
-        setIsAccountModalOpen(false);
-        setActiveBottomTab("home");
+        setAccountSection("password");
+        setIsAccountModalOpen(true);
+        setActiveBottomTab("account");
         notify(
           lang === "bn"
-            ? "Google দিয়ে লগইন সফল হয়েছে!"
-            : "Signed in with Google!"
+            ? "Google দিয়ে লগইন হয়েছে! চাইলে এখন পাসওয়ার্ড সেট করতে পারেন।"
+            : "Signed in with Google! You can set up an account password now."
         );
         return;
       }
@@ -1486,11 +1522,13 @@ const syncReviewsFromApi = async () => {
               district: String(u.district || customerDistrict || "Mymensingh"),
               address: String(u.address || customerAddress || ""),
               provider: "google",
+              hasPassword: Boolean(u.hasPassword),
               verified: true,
             });
             cleanUrl();
-            setIsAccountModalOpen(false);
-            setActiveBottomTab("home");
+            setAccountSection(u.hasPassword ? "menu" : "password");
+            setIsAccountModalOpen(true);
+            setActiveBottomTab("account");
             notify(
               lang === "bn"
                 ? "Google দিয়ে লগইন সফল হয়েছে!"
@@ -1525,6 +1563,10 @@ const syncReviewsFromApi = async () => {
     setLoginError("");
     setForgotNotice("");
     setAccountSavedNotice("");
+    setPasswordSetupError("");
+    setPasswordSetupSuccess("");
+    setNewPasswordInput("");
+    setConfirmNewPasswordInput("");
     setAccountSection("menu");
     setAuthMode("login");
     setLoginIdentifier(customerUser?.email || "");
@@ -1561,6 +1603,90 @@ const syncReviewsFromApi = async () => {
     notify(
       lang === "bn" ? "অ্যাকাউন্ট তথ্য আপডেট হয়েছে" : "Account details updated"
     );
+  };
+
+  const handleCreateOrUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordSetupError("");
+    setPasswordSetupSuccess("");
+
+    if (!customerUser?.email) {
+      setPasswordSetupError(
+        lang === "bn"
+          ? "ইমেইল তথ্য পাওয়া যায়নি।"
+          : "Account email is missing."
+      );
+      return;
+    }
+
+    if (newPasswordInput.length < 6) {
+      setPasswordSetupError(
+        lang === "bn"
+          ? "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।"
+          : "Password must be at least 6 characters long."
+      );
+      return;
+    }
+
+    if (newPasswordInput !== confirmNewPasswordInput) {
+      setPasswordSetupError(
+        lang === "bn"
+          ? "নতুন পাসওয়ার্ড ও কনফার্ম পাসওয়ার্ড মেলেনি।"
+          : "Password and Confirm Password do not match."
+      );
+      return;
+    }
+
+    setSavingPasswordSetup(true);
+    try {
+      const res = await fetch("/api/auth/set-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          email: customerUser.email,
+          newPassword: newPasswordInput,
+        }),
+      });
+
+      const contentType = res.headers.get("content-type") || "";
+      if (contentType.includes("application/json")) {
+        const data = await res.json();
+        if (!res.ok || !data?.success) {
+          setPasswordSetupError(
+            String(
+              data?.message ||
+                (lang === "bn"
+                  ? "পাসওয়ার্ড সেভ করা যায়নি।"
+                  : "Could not save password.")
+            )
+          );
+          return;
+        }
+      }
+
+      const updatedUser: CustomerProfile = {
+        ...customerUser,
+        hasPassword: true,
+      };
+      persistCustomerProfile(updatedUser);
+      setNewPasswordInput("");
+      setConfirmNewPasswordInput("");
+      setPasswordSetupSuccess(
+        lang === "bn"
+          ? "আপনার অ্যাকাউন্টের পাসওয়ার্ড তৈরি/সেট হয়েছে! এখন ইমেইল ও পাসওয়ার্ড দিয়েও লগইন করতে পারবেন।"
+          : "Account password created! You can now sign in with Google or your email & password."
+      );
+      notify(
+        lang === "bn" ? "পাসওয়ার্ড সেট হয়েছে!" : "Account password saved!"
+      );
+    } catch {
+      setPasswordSetupError(
+        lang === "bn" ? "নেটওয়ার্ক সমস্যা হয়েছে।" : "Network error occurred."
+      );
+    } finally {
+      setSavingPasswordSetup(false);
+    }
   };
 
   const handleStandardLogin = async (e: React.FormEvent) => {
@@ -1625,6 +1751,7 @@ const syncReviewsFromApi = async () => {
         district: String(data.user.district || customerDistrict || "Mymensingh"),
         address: String(data.user.address || customerAddress || ""),
         provider: "email",
+        hasPassword: true,
         verified: true,
       });
 
@@ -1656,6 +1783,7 @@ const syncReviewsFromApi = async () => {
       nextPath
     )}${modeQuery}`;
   };
+
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -1797,6 +1925,7 @@ const syncReviewsFromApi = async () => {
         district: customerDistrict || "Mymensingh",
         address: customerAddress || "",
         provider: "email",
+        hasPassword: true,
         verified: true,
       });
 
@@ -1848,7 +1977,6 @@ const syncReviewsFromApi = async () => {
     );
   };
 
-  // Updated to upload review photo to Cloudinary via /api/upload instead of raw base64
   const handleReviewPhotoChange = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -1898,7 +2026,7 @@ const syncReviewsFromApi = async () => {
     }
   };
 
- const handleAddSimpleReview = async (e: React.FormEvent) => {
+  const handleAddSimpleReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewName.trim() || !reviewText.trim()) return;
 
@@ -1950,7 +2078,8 @@ const syncReviewsFromApi = async () => {
         : "Review submitted to admin! It will appear on the storefront once approved."
     );
   };
-       const toggleWishlist = (product: Product) => {
+
+  const toggleWishlist = (product: Product) => {
     setWishlist((prev) => {
       const exists = prev.includes(product.id);
       const next = exists
@@ -2156,10 +2285,41 @@ const syncReviewsFromApi = async () => {
     0
   );
 
+  // Recalculate percentage coupon dynamically if subtotal changes
+  useEffect(() => {
+    if (!appliedCoupon) return;
+    if (subtotal <= 0) {
+      setAppliedCoupon(null);
+      setCouponMessage("");
+      return;
+    }
+    if (
+      appliedCoupon.type === "percentage" &&
+      typeof appliedCoupon.value === "number"
+    ) {
+      const nextAmt = Math.min(
+        subtotal,
+        Math.round((subtotal * appliedCoupon.value) / 100)
+      );
+      if (nextAmt !== appliedCoupon.discountAmount) {
+        setAppliedCoupon((prev) =>
+          prev ? { ...prev, discountAmount: nextAmt } : null
+        );
+      }
+    }
+  }, [subtotal, appliedCoupon]);
+
+  const couponDiscount = useMemo(() => {
+    if (!appliedCoupon || subtotal <= 0) return 0;
+    return Math.min(Math.max(0, appliedCoupon.discountAmount), subtotal);
+  }, [appliedCoupon, subtotal]);
+
+  const discountedSubtotal = Math.max(0, subtotal - couponDiscount);
+
   const isFreeDeliveryUnlocked =
     cart.length > 0 &&
     deliveryConfig.freeThreshold > 0 &&
-    subtotal >= deliveryConfig.freeThreshold;
+    discountedSubtotal >= deliveryConfig.freeThreshold;
 
   const deliveryCharge =
     cart.length === 0
@@ -2170,11 +2330,11 @@ const syncReviewsFromApi = async () => {
       ? deliveryConfig.insideMymensingh
       : deliveryConfig.outsideMymensingh;
 
-  const grandTotal = subtotal + deliveryCharge;
+  const grandTotal = discountedSubtotal + deliveryCharge;
   const totalCartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
-  const advancePayableNow = deliveryCharge;
-  const codDueAtDelivery = subtotal;
+  const advancePayableNow = Math.min(grandTotal, deliveryCharge);
+  const codDueAtDelivery = Math.max(0, grandTotal - advancePayableNow);
 
   const isMobileWalletPayment =
     paymentMethod === "bKash" ||
@@ -2187,40 +2347,65 @@ const syncReviewsFromApi = async () => {
       : paymentMethod === "Nagad"
       ? deliveryConfig.nagadNumber || "01782141520"
       : deliveryConfig.rocketNumber || "015339196489";
-const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> = {
-    MAVERON10: { type: "percent", value: 10 },
-    FIRST100: { type: "flat", value: 100 },
-  };
 
-  const couponDiscount = useMemo(() => {
-    if (!appliedCoupon || subtotal <= 0) return 0;
-    return Math.min(appliedCoupon.discountAmount, subtotal);
-  }, [appliedCoupon, subtotal]);
-
-  const handleApplyCoupon = () => {
+  // Validate coupon controlled from Admin Panel (/api/coupons/validate)
+  const handleApplyCoupon = async () => {
     const cleaned = couponCode.trim().toUpperCase();
     if (!cleaned) {
       setCouponMessage(lang === "bn" ? "কুপন কোড লিখুন।" : "Enter a coupon code.");
       return;
     }
-    const rule = PROMO_CODES[cleaned];
-    if (!rule) {
+
+    setApplyingCoupon(true);
+    setCouponMessage("");
+
+    try {
+      const res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: cleaned, subtotal }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.valid && data?.coupon) {
+        const discountAmt = Math.min(
+          subtotal,
+          Math.max(0, Number(data.coupon.discountAmount || 0))
+        );
+        setAppliedCoupon({
+          code: String(data.coupon.code || cleaned).toUpperCase(),
+          type: data.coupon.type,
+          value:
+            data.coupon.value !== undefined ? Number(data.coupon.value) : undefined,
+          discountAmount: discountAmt,
+        });
+        setCouponMessage(
+          lang === "bn"
+            ? `${cleaned} কুপনে ৳${discountAmt} ছাড় যুক্ত হয়েছে!`
+            : `${cleaned} applied — ৳${discountAmt} off!`
+        );
+        return;
+      }
+
       setAppliedCoupon(null);
       setCouponMessage(
-        lang === "bn" ? "কুপন কোডটি সঠিক নয়।" : "Invalid or expired coupon code."
+        String(
+          data?.message ||
+            (lang === "bn"
+              ? "এই কুপন কোডটি সঠিক নয় বা সক্রিয় নেই।"
+              : "Invalid or inactive coupon code.")
+        )
       );
-      return;
+    } catch {
+      setAppliedCoupon(null);
+      setCouponMessage(
+        lang === "bn"
+          ? "কুপন যাচাই করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।"
+          : "Could not verify coupon right now."
+      );
+    } finally {
+      setApplyingCoupon(false);
     }
-    const rawDiscount =
-      rule.type === "percent"
-        ? Math.round((subtotal * rule.value) / 100)
-        : rule.value;
-    setAppliedCoupon({ code: cleaned, discountAmount: rawDiscount });
-    setCouponMessage(
-      lang === "bn"
-        ? `${cleaned} কোডে ৳${rawDiscount} ছাড় যুক্ত হয়েছে!`
-        : `${cleaned} applied — ৳${rawDiscount} off!`
-    );
   };
 
   const handleCopyWalletNumber = async (num: string) => {
@@ -2233,6 +2418,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
       notify(lang === "bn" ? "কপি করা যায়নি" : "Could not copy number");
     }
   };
+
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -2285,10 +2471,15 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
           ? "bKash / Nagad / Rocket (Delivery Charge Advance)"
           : paymentMethod;
 
+      const couponSegment =
+        couponDiscount > 0 && appliedCoupon
+          ? ` | Coupon (${appliedCoupon.code}): -৳${couponDiscount}`
+          : "";
+
       const paymentSegment =
         advancePayableNow > 0
-          ? `Payment: Partial COD (${walletMethodLabel}) | Advance Paid: ৳${advancePayableNow} | COD Due: ৳${codDueAtDelivery} | From: ${senderNumber.trim()} | TrxID: ${trxId.trim()}`
-          : `Payment: Cash on Delivery (COD Due: ৳${codDueAtDelivery})`;
+          ? `Payment: Partial COD (${walletMethodLabel}) | Advance Paid: ৳${advancePayableNow} | COD Due: ৳${codDueAtDelivery} | From: ${senderNumber.trim()} | TrxID: ${trxId.trim()}${couponSegment}`
+          : `Payment: Cash on Delivery (COD Due: ৳${codDueAtDelivery})${couponSegment}`;
 
       const fullAddress = `${customerAddress.trim()}, ${customerDistrict.trim()} (${zoneLabel}) • ${paymentSegment}${
         orderNotes.trim() ? ` • Note: ${orderNotes.trim()}` : ""
@@ -2305,6 +2496,8 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
         paymentType: "partial_cod",
         paymentMethod,
         subtotalAmount: subtotal,
+        couponCode: couponDiscount > 0 ? appliedCoupon?.code || null : null,
+        couponDiscount,
         deliveryCharge,
         advancePaidAmount: advancePayableNow,
         codDueAmount: codDueAtDelivery,
@@ -2372,12 +2565,17 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
       appendTimelineEvent("order_placed", {
         orderId: createdRecord.orderId || createdRecord._id,
         totalAmount: grandTotal,
+        couponCode: orderPayload.couponCode,
+        couponDiscount,
         createdAt: createdRecord.createdAt,
         checkoutAt: nowIso,
       });
 
       setConfirmedOrderId(String(generatedId));
       setCart([]);
+      setAppliedCoupon(null);
+      setCouponCode("");
+      setCouponMessage("");
       setSenderNumber("");
       setTrxId("");
       setOrderNotes("");
@@ -2771,7 +2969,8 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
           </div>
         </div>
       )}
-{/* Responsive Hero Banner */}
+
+      {/* Responsive Hero Banner */}
       <section className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-8">
         <div
           suppressHydrationWarning
@@ -2781,7 +2980,6 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
               : "bg-[#09090B] border-zinc-800"
           }`}
         >
-          {/* Background Image */}
           <img
             src={HERO_BANNER_SRC}
             alt={`${BRAND_NAME} Hero Banner`}
@@ -2795,13 +2993,10 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
             }}
           />
 
-          {/* Subtle Bottom-Left Gradient Overlay so Top & Center View Stays Clear */}
           <div className="absolute inset-0 z-10 bg-gradient-to-tr from-black/85 via-black/30 to-transparent pointer-events-none" />
 
-          {/* Bottom-Left Block with Center-Aligned Logo Above Tagline & Shop Now */}
           <div className="relative z-20 h-full w-full flex flex-col justify-end items-start px-4 sm:px-8 md:px-11 pb-4 sm:pb-6 md:pb-8">
             <div className="flex flex-col items-center text-center gap-1.5 sm:gap-2">
-              {/* 1. Logo Centered Directly Above Text */}
               <img
                 src={LOGO_SRC}
                 alt={`${BRAND_NAME} Logo`}
@@ -2812,7 +3007,6 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                 }}
               />
 
-              {/* 2. Tagline: ELEVATE YOUR EVERYDAY */}
               <p
                 suppressHydrationWarning
                 className="text-[10px] sm:text-xs md:text-sm font-bold tracking-[0.16em] sm:tracking-[0.2em] text-white uppercase drop-shadow leading-tight"
@@ -2820,7 +3014,6 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                 {BRAND_TAGLINE}
               </p>
 
-              {/* 3. Functional Shop Now Button */}
               <button
                 type="button"
                 suppressHydrationWarning
@@ -3098,7 +3291,6 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
               })}
             </div>
 
-            {/* Mobile-safe Sort + Grid/List row */}
             <div className="flex items-center justify-between sm:justify-end gap-2 w-full md:w-auto">
               <select
                 value={sortBy}
@@ -3283,7 +3475,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                         }`
                   }
                 >
-<div
+                  <div
                     className={
                       viewMode === "grid"
                         ? `relative aspect-square rounded-xl sm:rounded-2xl overflow-hidden w-full p-2 sm:p-3 flex items-center justify-center ${
@@ -3764,113 +3956,11 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
             </span>
           </div>
 
-          <form onSubmit={handleAddSimpleReview} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-              <input
-                type="text"
-                required
-                suppressHydrationWarning
-                placeholder={
-                  isMounted && lang === "bn" ? "আপনার নাম *" : "Your name *"
-                }
-                value={reviewName}
-                onChange={(e) => setReviewName(e.target.value)}
-                className={`sm:col-span-3 rounded-xl px-3.5 py-2 text-xs sm:text-sm outline-none ${t.input}`}
-              />
-              <select
-                value={reviewRating}
-                onChange={(e) => setReviewRating(Number(e.target.value))}
-                aria-label="Rating"
-                className={`sm:col-span-2 rounded-xl px-3 py-2 text-xs sm:text-sm outline-none cursor-pointer ${t.input}`}
-              >
-                <option value={5}>5 ★</option>
-                <option value={4}>4 ★</option>
-                <option value={3}>3 ★</option>
-                <option value={2}>2 ★</option>
-                <option value={1}>1 ★</option>
-              </select>
-              <input
-                type="text"
-                required
-                placeholder={
-                  isMounted && lang === "bn"
-                    ? "রিসিভ করা প্রোডাক্ট নিয়ে আপনার মতামত লিখুন... *"
-                    : "Write your review about the received product... *"
-                }
-                value={reviewText}
-                onChange={(e) => setReviewText(e.target.value)}
-                className={`sm:col-span-5 rounded-xl px-3.5 py-2 text-xs sm:text-sm outline-none ${t.input}`}
-              />
-              <button
-                type="submit"
-                disabled={uploadingReviewPhoto}
-                className={`sm:col-span-2 disabled:opacity-50 text-xs sm:text-sm font-extrabold py-2 px-4 rounded-xl transition cursor-pointer ${t.silverCta}`}
-              >
-                {uploadingReviewPhoto
-                  ? isMounted && lang === "bn"
-                    ? "আপলোড হচ্ছে..."
-                    : "Uploading..."
-                  : isMounted && lang === "bn"
-                  ? "রিভিউ দিন"
-                  : "Post"}
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <label
-                className={`inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer transition ${t.pillBtn}`}
-              >
-                <Sparkles className={`w-3.5 h-3.5 ${t.mutedText}`} />
-                <span>
-                  {uploadingReviewPhoto
-                    ? isMounted && lang === "bn"
-                      ? "ছবি আপলোড হচ্ছে..."
-                      : "Uploading photo..."
-                    : isMounted && lang === "bn"
-                    ? "প্রোডাক্টের ছবি তুলুন / যোগ করুন"
-                    : "Take / Add Product Photo"}
-                </span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  disabled={uploadingReviewPhoto}
-                  onChange={handleReviewPhotoChange}
-                  className="hidden"
-                />
-              </label>
-
-              {reviewPhoto && (
-                <div
-                  className={`flex items-center gap-2 rounded-xl p-1.5 pr-2.5 ${t.surfaceAlt}`}
-                >
-                  <img
-                    src={reviewPhoto}
-                    alt="Preview"
-                    className="w-10 h-10 rounded-lg object-cover"
-                  />
-                  <span className={`text-xs ${t.bodyText}`}>
-                    {isMounted && lang === "bn"
-                      ? "ছবি যুক্ত হয়েছে"
-                      : "Photo attached"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setReviewPhoto("")}
-                    className="text-xs text-rose-500 font-semibold hover:underline cursor-pointer"
-                  >
-                    {isMounted && lang === "bn" ? "সরান" : "Remove"}
-                  </button>
-                </div>
-              )}
-            </div>
-          </form>
-
           {reviews.length === 0 ? (
             <p className={`text-xs sm:text-sm py-4 ${t.mutedText}`}>
               {isMounted && lang === "bn"
-                ? "এখনো কোনো অনুমোদিত রিভিউ নেই। পণ্য রিসিভ করার পর প্রথম রিভিউ ও ছবি দিন।"
-                : "No approved reviews yet. Be the first to post a review with a photo of your received product."}
+                ? "এখনো কোনো অনুমোদিত রিভিউ নেই।"
+                : "No approved reviews yet."}
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -4386,17 +4476,17 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
 
       {/* Account Dashboard & Auth Modal */}
       {isMounted && isAccountModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
           {customerUser ? (
             <div
               className={`relative w-full max-w-2xl rounded-3xl overflow-hidden shadow-2xl my-auto ${t.surface}`}
             >
               <div
-                className="relative p-5 sm:p-6 text-white"
-                style={{
-                  background:
-                    "linear-gradient(125deg, #090D16 0%, #161B2E 52%, #3B0D18 100%)",
-                }}
+                className={`relative p-5 sm:p-6 border-b ${
+                  isLight
+                    ? "bg-gradient-to-br from-white via-zinc-50 to-zinc-200/70 border-zinc-200 text-[#111114]"
+                    : "bg-gradient-to-br from-[#161925] via-[#10121A] to-[#261118] border-zinc-800 text-white"
+                }`}
               >
                 <button
                   type="button"
@@ -4406,26 +4496,69 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                     setActiveBottomTab("home");
                   }}
                   aria-label="Close account modal"
-                  className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition cursor-pointer"
+                  className={`absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
                 >
                   <X className="w-4 h-4" />
                 </button>
 
-                <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full p-[2px] bg-gradient-to-tr from-amber-400 via-rose-500 to-sky-400 shrink-0">
-                    <div className="w-full h-full rounded-full bg-[#0C101D] flex items-center justify-center text-xl sm:text-2xl font-black uppercase text-white">
+                <div className="flex items-center gap-4 pr-8">
+                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full p-[2px] bg-gradient-to-tr from-amber-500 via-rose-500 to-sky-500 shrink-0">
+                    <div
+                      className={`w-full h-full rounded-full flex items-center justify-center text-xl sm:text-2xl font-black uppercase ${
+                        isLight
+                          ? "bg-white text-[#111114]"
+                          : "bg-[#09090B] text-white"
+                      }`}
+                    >
                       {(customerUser.name || "U").charAt(0)}
                     </div>
                   </div>
                   <div className="min-w-0">
-                    <p className="text-[10px] font-bold tracking-[0.22em] uppercase text-zinc-300">
-                      {lang === "bn" ? "আমার অ্যাকাউন্ট" : "MY ACCOUNT"}
-                    </p>
-                    <h3 className="text-xl sm:text-2xl font-extrabold truncate mt-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p
+                        className={`text-[10px] font-extrabold tracking-[0.2em] uppercase ${t.mutedText}`}
+                      >
+                        {lang === "bn" ? "আমার অ্যাকাউন্ট" : "MY ACCOUNT"}
+                      </p>
+                      {customerUser.provider === "google" &&
+                        !customerUser.hasPassword && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPasswordSetupError("");
+                              setPasswordSetupSuccess("");
+                              setAccountSection("password");
+                            }}
+                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 cursor-pointer"
+                          >
+                            <KeyRound className="w-2.5 h-2.5" />
+                            <span>
+                              {lang === "bn"
+                                ? "পাসওয়ার্ড সেট করুন"
+                                : "Set Password"}
+                            </span>
+                          </button>
+                        )}
+                      {customerUser.hasPassword && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                          <ShieldCheck className="w-2.5 h-2.5" />
+                          <span>
+                            {lang === "bn"
+                              ? "পাসওয়ার্ড সক্রিয়"
+                              : "Password Active"}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <h3
+                      className={`text-xl sm:text-2xl font-extrabold truncate mt-0.5 ${t.titleText}`}
+                    >
                       {customerUser.name}
                     </h3>
                     {customerUser.email && (
-                      <p className="text-xs sm:text-sm text-zinc-300 truncate">
+                      <p
+                        className={`text-xs sm:text-sm truncate ${t.mutedText}`}
+                      >
                         {customerUser.email}
                       </p>
                     )}
@@ -4439,12 +4572,16 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       setAccountSection("orders");
                       void loadAccountOrders(customerUser);
                     }}
-                    className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-3 text-left transition cursor-pointer"
+                    className={`rounded-2xl p-3 text-left transition cursor-pointer ${t.surfaceAlt} ${
+                      isLight ? "hover:border-zinc-400" : "hover:border-zinc-600"
+                    }`}
                   >
-                    <p className="text-lg sm:text-xl font-black text-white">
+                    <p
+                      className={`text-lg sm:text-xl font-black ${t.titleText}`}
+                    >
                       {userOrders.length}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-zinc-200 mt-0.5">
+                    <p className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}>
                       {lang === "bn" ? "অর্ডার" : "Orders"}
                     </p>
                   </button>
@@ -4455,12 +4592,16 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       setAccountSection("orders");
                       void loadAccountOrders(customerUser);
                     }}
-                    className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-3 text-left transition cursor-pointer"
+                    className={`rounded-2xl p-3 text-left transition cursor-pointer ${t.surfaceAlt} ${
+                      isLight ? "hover:border-zinc-400" : "hover:border-zinc-600"
+                    }`}
                   >
-                    <p className="text-lg sm:text-xl font-black text-white">
+                    <p
+                      className={`text-lg sm:text-xl font-black ${t.titleText}`}
+                    >
                       {inProgressOrdersCount}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-zinc-200 mt-0.5">
+                    <p className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}>
                       {lang === "bn" ? "চলমান" : "In progress"}
                     </p>
                   </button>
@@ -4468,26 +4609,40 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                   <button
                     type="button"
                     onClick={() => setAccountSection("wishlist")}
-                    className="rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 p-3 text-left transition cursor-pointer"
+                    className={`rounded-2xl p-3 text-left transition cursor-pointer ${t.surfaceAlt} ${
+                      isLight ? "hover:border-zinc-400" : "hover:border-zinc-600"
+                    }`}
                   >
-                    <p className="text-lg sm:text-xl font-black text-white">
+                    <p
+                      className={`text-lg sm:text-xl font-black ${t.titleText}`}
+                    >
                       {wishlist.length}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-zinc-200 mt-0.5">
+                    <p className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}>
                       {lang === "bn" ? "উইশলিস্ট" : "Wishlist"}
                     </p>
                   </button>
                 </div>
               </div>
 
-              <div className="p-4 sm:p-6 space-y-4 max-h-[62vh] overflow-y-auto">
+              <div
+                className={`p-4 sm:p-6 space-y-4 max-h-[62vh] overflow-y-auto ${
+                  isLight ? "bg-[#F4F4F6]" : "bg-[#0C0C0F]"
+                }`}
+              >
                 {accountSection !== "menu" && (
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200 dark:border-zinc-800">
+                  <div
+                    className={`flex items-center justify-between gap-2 pb-2 border-b ${
+                      isLight ? "border-zinc-200" : "border-zinc-800"
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={() => {
                         setAccountSection("menu");
                         setAccountSavedNotice("");
+                        setPasswordSetupError("");
+                        setPasswordSetupSuccess("");
                       }}
                       className={`text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer ${t.pillBtn}`}
                     >
@@ -4502,154 +4657,345 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                 )}
 
                 {accountSection === "menu" && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountSection("orders");
-                        void loadAccountOrders(customerUser);
-                      }}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-500"
-                      }`}
-                    >
-                      <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-xs">
-                        <Package className="w-5 h-5" />
-                      </div>
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "আমার অর্ডার" : "My Orders"}
-                      </span>
-                    </button>
+                  <>
+                    {customerUser.provider === "google" &&
+                      !customerUser.hasPassword && (
+                        <div
+                          className={`p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surface}`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <div
+                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${t.pillBtn}`}
+                            >
+                              <Lock className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <p
+                                className={`text-xs sm:text-sm font-bold ${t.titleText}`}
+                              >
+                                {lang === "bn"
+                                  ? "Google লগইনের পর অ্যাকাউন্ট পাসওয়ার্ড সেট করুন"
+                                  : "Create a password for your Google-linked account"}
+                              </p>
+                              <p
+                                className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}
+                              >
+                                {lang === "bn"
+                                  ? "পাসওয়ার্ড সেট করলে ইমেইল ও পাসওয়ার্ড দিয়েও সহজে লগইন করতে পারবেন।"
+                                  : "Set a password once to also sign in directly with email and password."}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPasswordSetupError("");
+                              setPasswordSetupSuccess("");
+                              setAccountSection("password");
+                            }}
+                            className={`text-xs font-extrabold px-4 py-2 rounded-xl shrink-0 cursor-pointer ${t.silverCta}`}
+                          >
+                            {lang === "bn"
+                              ? "পাসওয়ার্ড তৈরি করুন"
+                              : "Set Password"}
+                          </button>
+                        </div>
+                      )}
 
-                    <button
-                      type="button"
-                      onClick={() => setAccountSection("dues")}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-500"
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountSection("orders");
+                          void loadAccountOrders(customerUser);
+                        }}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
                       >
-                        <Wallet className="w-5 h-5" />
-                      </div>
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "বকেয়া হিসাব" : "Old Dues"}
-                      </span>
-                    </button>
+                        <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-xs">
+                          <Package className="w-5 h-5" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {lang === "bn" ? "আমার অর্ডার" : "My Orders"}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setAccountSection("wishlist")}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-500"
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                      <button
+                        type="button"
+                        onClick={() => setAccountSection("dues")}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
                       >
-                        <Heart className="w-5 h-5 text-rose-500" />
-                      </div>
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "উইশলিস্ট" : "Wishlist"}
-                      </span>
-                    </button>
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                        >
+                          <Wallet className="w-5 h-5" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {lang === "bn" ? "বকেয়া হিসাব" : "Old Dues"}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setAccountSection("reviews")}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-500"
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                      <button
+                        type="button"
+                        onClick={() => setAccountSection("wishlist")}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
                       >
-                        <Star className="w-5 h-5 text-amber-500" />
-                      </div>
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "আমার রিভিউ" : "My Reviews"}
-                      </span>
-                    </button>
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                        >
+                          <Heart className="w-5 h-5 text-rose-500" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {lang === "bn" ? "উইশলিস্ট" : "Wishlist"}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setAccountSection("addresses")}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-500"
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                      <button
+                        type="button"
+                        onClick={() => setAccountSection("reviews")}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
                       >
-                        <MapPin className="w-5 h-5" />
-                      </div>
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "ঠিকানা" : "Addresses"}
-                      </span>
-                    </button>
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                        >
+                          <Star className="w-5 h-5 text-amber-500" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {lang === "bn" ? "আমার রিভিউ" : "My Reviews"}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setAccountSection("profile")}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-500"
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                      <button
+                        type="button"
+                        onClick={() => setAccountSection("addresses")}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
                       >
-                        <User className="w-5 h-5" />
-                      </div>
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "প্রোফাইল" : "Profile"}
-                      </span>
-                    </button>
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                        >
+                          <MapPin className="w-5 h-5" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {lang === "bn" ? "ঠিকানা" : "Addresses"}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setAccountSection("settings")}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-500"
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                      <button
+                        type="button"
+                        onClick={() => setAccountSection("profile")}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
                       >
-                        <Settings className="w-5 h-5" />
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                        >
+                          <User className="w-5 h-5" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {lang === "bn" ? "প্রোফাইল" : "Profile"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPasswordSetupError("");
+                          setPasswordSetupSuccess("");
+                          setAccountSection("password");
+                        }}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
+                      >
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                        >
+                          <KeyRound className="w-5 h-5" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {customerUser.hasPassword
+                            ? lang === "bn"
+                              ? "পাসওয়ার্ড বদলান"
+                              : "Change Pass"
+                            : lang === "bn"
+                            ? "পাসওয়ার্ড সেট"
+                            : "Set Password"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setAccountSection("settings")}
+                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
+                          isLight
+                            ? "hover:border-zinc-400"
+                            : "hover:border-zinc-600"
+                        }`}
+                      >
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
+                        >
+                          <Settings className="w-5 h-5" />
+                        </div>
+                        <span className={`text-xs font-bold ${t.titleText}`}>
+                          {lang === "bn" ? "সেটিংস" : "Settings"}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCustomerLogout}
+                        className={`col-span-2 sm:col-span-4 p-3 rounded-2xl flex items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} hover:border-rose-500/60`}
+                      >
+                        <LogOut className="w-4 h-4 text-rose-500" />
+                        <span className="text-xs font-extrabold text-rose-500">
+                          {lang === "bn" ? "সাইন আউট" : "Sign out"}
+                        </span>
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                {accountSection === "password" && (
+                  <form
+                    onSubmit={handleCreateOrUpdatePassword}
+                    className={`p-4 sm:p-5 rounded-2xl space-y-3.5 ${t.surface}`}
+                  >
+                    <div>
+                      <h4
+                        className={`text-sm sm:text-base font-extrabold ${t.titleText}`}
+                      >
+                        {customerUser.hasPassword
+                          ? lang === "bn"
+                            ? "নতুন পাসওয়ার্ড আপডেট করুন"
+                            : "Update Account Password"
+                          : lang === "bn"
+                          ? "নতুন পাসওয়ার্ড তৈরি করুন"
+                          : "Create Account Password"}
+                      </h4>
+                      <p className={`text-xs mt-0.5 ${t.mutedText}`}>
+                        {lang === "bn"
+                          ? `অ্যাকাউন্ট (${customerUser.email})-এর জন্য একটি শক্তিশালী পাসওয়ার্ড সেট করুন।`
+                          : `Set a password for ${customerUser.email} so you can sign in with email & password anytime.`}
+                      </p>
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label
+                          className={`text-xs font-bold block ${t.titleText}`}
+                        >
+                          {lang === "bn" ? "নতুন পাসওয়ার্ড *" : "New Password *"}
+                        </label>
+                        <div className="relative">
+                          <input
+                            type={showNewPasswordInput ? "text" : "password"}
+                            required
+                            minLength={6}
+                            value={newPasswordInput}
+                            onChange={(e) => setNewPasswordInput(e.target.value)}
+                            placeholder={
+                              lang === "bn"
+                                ? "কমপক্ষে ৬ অক্ষর"
+                                : "At least 6 characters"
+                            }
+                            className={`w-full rounded-xl px-3.5 py-2.5 pr-10 text-xs sm:text-sm outline-none ${t.input}`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowNewPasswordInput((v) => !v)}
+                            className={`absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer ${t.mutedText}`}
+                          >
+                            {showNewPasswordInput ? (
+                              <Eye className="w-4 h-4" />
+                            ) : (
+                              <EyeOff className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
                       </div>
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "সেটিংস" : "Settings"}
-                      </span>
-                    </button>
+
+                      <div className="space-y-1">
+                        <label
+                          className={`text-xs font-bold block ${t.titleText}`}
+                        >
+                          {lang === "bn"
+                            ? "পাসওয়ার্ড নিশ্চিত করুন *"
+                            : "Confirm Password *"}
+                        </label>
+                        <input
+                          type={showNewPasswordInput ? "text" : "password"}
+                          required
+                          minLength={6}
+                          value={confirmNewPasswordInput}
+                          onChange={(e) =>
+                            setConfirmNewPasswordInput(e.target.value)
+                          }
+                          placeholder={
+                            lang === "bn"
+                              ? "আবার পাসওয়ার্ড লিখুন"
+                              : "Re-enter password"
+                          }
+                          className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
+                        />
+                      </div>
+                    </div>
+
+                    {passwordSetupError && (
+                      <p className="text-xs font-semibold text-rose-500">
+                        {passwordSetupError}
+                      </p>
+                    )}
+
+                    {passwordSetupSuccess && (
+                      <p className="text-xs font-semibold text-emerald-500 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>{passwordSetupSuccess}</span>
+                      </p>
+                    )}
 
                     <button
-                      type="button"
-                      onClick={handleCustomerLogout}
-                      className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surfaceAlt} hover:border-rose-500/60`}
+                      type="submit"
+                      disabled={savingPasswordSetup}
+                      className={`text-xs sm:text-sm font-extrabold px-5 py-2.5 rounded-xl disabled:opacity-50 cursor-pointer ${t.silverCta}`}
                     >
-                      <div className="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
-                        <LogOut className="w-5 h-5" />
-                      </div>
-                      <span className="text-xs font-bold text-rose-500">
-                        {lang === "bn" ? "সাইন আউট" : "Sign out"}
-                      </span>
+                      {savingPasswordSetup
+                        ? lang === "bn"
+                          ? "সেভ হচ্ছে..."
+                          : "Saving..."
+                        : customerUser.hasPassword
+                        ? lang === "bn"
+                          ? "পাসওয়ার্ড আপডেট করুন"
+                          : "Update Password"
+                        : lang === "bn"
+                        ? "পাসওয়ার্ড সেভ করুন"
+                        : "Save Password"}
                     </button>
-                  </div>
+                  </form>
                 )}
 
                 {accountSection === "orders" && (
@@ -4664,7 +5010,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           rememberCurrentScroll();
                           setIsAccountModalOpen(false);
                         }}
-                        className="text-xs font-bold underline"
+                        className={`text-xs font-bold underline ${t.titleText}`}
                       >
                         {lang === "bn"
                           ? "বিস্তারিত ট্র্যাক করুন →"
@@ -4679,7 +5025,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       </p>
                     ) : userOrders.length === 0 ? (
                       <div
-                        className={`p-4 rounded-2xl text-xs ${t.surfaceAlt} ${t.mutedText}`}
+                        className={`p-4 rounded-2xl text-xs ${t.surface} ${t.mutedText}`}
                       >
                         {lang === "bn"
                           ? "এখনো কোনো অর্ডার পাওয়া যায়নি।"
@@ -4689,7 +5035,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       userOrders.map((ord) => (
                         <div
                           key={ord._id}
-                          className={`p-3.5 rounded-2xl flex items-center justify-between gap-3 ${t.surfaceAlt}`}
+                          className={`p-3.5 rounded-2xl flex items-center justify-between gap-3 ${t.surface}`}
                         >
                           <div className="min-w-0">
                             <p
@@ -4716,7 +5062,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                 )}
 
                 {accountSection === "dues" && (
-                  <div className={`p-4 rounded-2xl space-y-2 ${t.surfaceAlt}`}>
+                  <div className={`p-4 rounded-2xl space-y-2 ${t.surface}`}>
                     <h4 className={`text-sm font-bold ${t.titleText}`}>
                       {lang === "bn" ? "বকেয়া হিসাব (Old Dues)" : "Old Dues"}
                     </h4>
@@ -4747,7 +5093,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                         .map((item) => (
                           <div
                             key={item.id}
-                            className={`p-3 rounded-2xl flex items-center justify-between gap-3 ${t.surfaceAlt}`}
+                            className={`p-3 rounded-2xl flex items-center justify-between gap-3 ${t.surface}`}
                           >
                             <div className="flex items-center gap-3 min-w-0">
                               <img
@@ -4797,7 +5143,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       reviews.slice(0, 6).map((r) => (
                         <div
                           key={r.id}
-                          className={`p-3 rounded-2xl space-y-1 ${t.surfaceAlt}`}
+                          className={`p-3 rounded-2xl space-y-1 ${t.surface}`}
                         >
                           <div className="flex items-center justify-between">
                             <span className={`text-xs font-bold ${t.titleText}`}>
@@ -4818,7 +5164,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                   accountSection === "addresses") && (
                   <form
                     onSubmit={handleSaveAccountProfile}
-                    className="space-y-3"
+                    className={`p-4 sm:p-5 rounded-2xl space-y-3 ${t.surface}`}
                   >
                     <h4 className={`text-sm font-bold ${t.titleText}`}>
                       {accountSection === "addresses"
@@ -4881,7 +5227,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       {lang === "bn" ? "অ্যাকাউন্ট ও অ্যাপ সেটিংস" : "Settings"}
                     </h4>
                     <div
-                      className={`p-3.5 rounded-2xl flex items-center justify-between ${t.surfaceAlt}`}
+                      className={`p-3.5 rounded-2xl flex items-center justify-between ${t.surface}`}
                     >
                       <span className={`text-xs font-bold ${t.titleText}`}>
                         {lang === "bn" ? "থিম মোড" : "Theme Mode"}
@@ -4895,7 +5241,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       </button>
                     </div>
                     <div
-                      className={`p-3.5 rounded-2xl flex items-center justify-between ${t.surfaceAlt}`}
+                      className={`p-3.5 rounded-2xl flex items-center justify-between ${t.surface}`}
                     >
                       <span className={`text-xs font-bold ${t.titleText}`}>
                         {lang === "bn" ? "ভাষা (Language)" : "Language"}
@@ -4914,21 +5260,8 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
             </div>
           ) : (
             <div
-              className="relative w-full max-w-[440px] rounded-[28px] overflow-hidden border border-zinc-700/70 shadow-[0_25px_80px_rgba(0,0,0,0.9)] my-auto text-white"
-              style={{
-                backgroundColor: "#09090B",
-                backgroundImage: `
-                  radial-gradient(ellipse 85% 55% at 88% 12%, rgba(228,228,231,0.28), transparent 60%),
-                  radial-gradient(ellipse 75% 50% at 12% 38%, rgba(161,161,170,0.18), transparent 65%),
-                  radial-gradient(ellipse 90% 60% at 78% 92%, rgba(212,212,216,0.22), transparent 65%),
-                  url('${LOGIN_SILK_BG_SRC}')
-                `,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
-              }}
+              className={`relative w-full max-w-[440px] rounded-[28px] overflow-hidden my-auto ${t.authCard}`}
             >
-              <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/45 to-black/75 pointer-events-none" />
-
               <button
                 type="button"
                 onClick={() => {
@@ -4936,7 +5269,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                   setActiveBottomTab("home");
                 }}
                 aria-label="Close modal"
-                className="absolute top-4 right-4 z-20 w-8 h-8 rounded-full bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700/80 text-zinc-200 flex items-center justify-center transition cursor-pointer"
+                className={`absolute top-4 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -4946,31 +5279,45 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                   <img
                     src={LOGO_SRC}
                     alt={BRAND_NAME}
-                    className="h-12 w-auto object-contain mb-1.5 drop-shadow-[0_2px_10px_rgba(255,255,255,0.2)]"
+                    className="h-12 w-auto object-contain mb-1.5"
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).style.display =
                         "none";
                     }}
                   />
-                  <h2 className="text-2xl sm:text-[26px] font-serif tracking-[0.22em] bg-gradient-to-b from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent leading-tight">
+                  <h2
+                    className={`text-2xl sm:text-[26px] font-serif tracking-[0.22em] leading-tight ${t.headingGradient}`}
+                  >
                     {BRAND_NAME}
                   </h2>
                   <div className="w-full max-w-[240px] flex items-center gap-2 mt-1">
-                    <span className="h-[1px] flex-1 bg-gradient-to-r from-transparent via-zinc-500/70 to-zinc-400/70" />
-                    <span className="text-[9px] sm:text-[10px] tracking-[0.24em] text-zinc-300 font-medium uppercase whitespace-nowrap">
+                    <span
+                      className={`h-[1px] flex-1 ${
+                        isLight ? "bg-zinc-300" : "bg-zinc-700"
+                      }`}
+                    />
+                    <span
+                      className={`text-[9px] sm:text-[10px] tracking-[0.22em] font-semibold uppercase whitespace-nowrap ${t.mutedText}`}
+                    >
                       {BRAND_TAGLINE}
                     </span>
-                    <span className="h-[1px] flex-1 bg-gradient-to-l from-transparent via-zinc-500/70 to-zinc-400/70" />
+                    <span
+                      className={`h-[1px] flex-1 ${
+                        isLight ? "bg-zinc-300" : "bg-zinc-700"
+                      }`}
+                    />
                   </div>
                 </div>
 
                 <div className="text-center mb-5">
                   {authMode === "login" && (
                     <>
-                      <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                      <h3
+                        className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
+                      >
                         {lang === "bn" ? "স্বাগতম" : "Welcome Back"}
                       </h3>
-                      <p className="text-xs text-zinc-300/85 mt-1">
+                      <p className={`text-xs mt-1 ${t.mutedText}`}>
                         {lang === "bn"
                           ? "অর্ডার করতে ইমেইল ও পাসওয়ার্ড দিয়ে সাইন ইন করুন"
                           : "Sign in with your email and password to order"}
@@ -4980,12 +5327,14 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
 
                   {authMode === "register" && (
                     <>
-                      <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                      <h3
+                        className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
+                      >
                         {lang === "bn"
                           ? "নতুন অ্যাকাউন্ট ও পাসওয়ার্ড তৈরি করুন"
                           : "Create Account & Password"}
                       </h3>
-                      <p className="text-xs text-zinc-300/85 mt-1">
+                      <p className={`text-xs mt-1 ${t.mutedText}`}>
                         {lang === "bn"
                           ? "আপনার ইমেইল ও পছন্দের পাসওয়ার্ড দিয়ে রেজিস্টার করুন"
                           : "Register with your email and create a password"}
@@ -4995,10 +5344,12 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
 
                   {authMode === "forgot" && (
                     <>
-                      <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+                      <h3
+                        className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
+                      >
                         {lang === "bn" ? "পাসওয়ার্ড রিসেট" : "Forgot Password"}
                       </h3>
-                      <p className="text-xs text-zinc-300/85 mt-1">
+                      <p className={`text-xs mt-1 ${t.mutedText}`}>
                         {lang === "bn"
                           ? "রিসেট লিংক পেতে আপনার ইমেইল ঠিকানা দিন"
                           : "Enter your email address to receive reset steps"}
@@ -5007,11 +5358,15 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                   )}
                 </div>
 
-                <div className="rounded-[22px] bg-[#0B0B0E]/72 backdrop-blur-md border border-zinc-700/65 p-4 sm:p-5 shadow-inner space-y-3.5">
+                <div
+                  className={`rounded-[22px] p-4 sm:p-5 space-y-3.5 ${t.authPanel}`}
+                >
                   {authMode === "login" && (
                     <form onSubmit={handleStandardLogin} className="space-y-3">
-                      <div className="relative flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-11 transition">
-                        <Mail className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
+                      <div
+                        className={`relative flex items-center rounded-xl px-3.5 h-11 transition ${t.authField}`}
+                      >
+                        <Mail className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
                         <input
                           type="email"
                           required
@@ -5020,12 +5375,16 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           }
                           value={loginIdentifier}
                           onChange={(e) => setLoginIdentifier(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
+                          className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
                         />
                       </div>
 
-                      <div className="relative flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-11 transition">
-                        <KeyRound className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
+                      <div
+                        className={`relative flex items-center rounded-xl px-3.5 h-11 transition ${t.authField}`}
+                      >
+                        <KeyRound
+                          className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
+                        />
                         <input
                           type={showPassword ? "text" : "password"}
                           required
@@ -5034,13 +5393,13 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           }
                           value={loginPassword}
                           onChange={(e) => setLoginPassword(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none pr-2"
+                          className={`w-full bg-transparent text-xs sm:text-sm outline-none pr-2 ${t.titleText}`}
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((s) => !s)}
                           aria-label="Toggle password visibility"
-                          className="text-zinc-400 hover:text-zinc-200 cursor-pointer shrink-0"
+                          className={`cursor-pointer shrink-0 ${t.mutedText}`}
                         >
                           {showPassword ? (
                             <Eye className="w-4 h-4" />
@@ -5051,12 +5410,14 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       </div>
 
                       <div className="flex items-center justify-between text-[11px] sm:text-xs pt-0.5">
-                        <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer select-none">
+                        <label
+                          className={`inline-flex items-center gap-2 cursor-pointer select-none ${t.bodyText}`}
+                        >
                           <input
                             type="checkbox"
                             checked={rememberMe}
                             onChange={(e) => setRememberMe(e.target.checked)}
-                            className="w-3.5 h-3.5 rounded border-zinc-600 bg-zinc-900 accent-zinc-300 cursor-pointer"
+                            className="w-3.5 h-3.5 rounded cursor-pointer"
                           />
                           <span>
                             {lang === "bn" ? "মনে রাখুন" : "Remember Me"}
@@ -5070,7 +5431,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                             setForgotIdentifier(loginIdentifier);
                             setLoginError("");
                           }}
-                          className="text-zinc-200 hover:text-white transition font-medium cursor-pointer"
+                          className={`font-semibold transition cursor-pointer ${t.titleText}`}
                         >
                           {lang === "bn"
                             ? "পাসওয়ার্ড ভুলে গেছেন?"
@@ -5079,7 +5440,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       </div>
 
                       {loginError && (
-                        <p className="text-xs text-rose-400 font-medium">
+                        <p className="text-xs text-rose-500 font-medium">
                           {loginError}
                         </p>
                       )}
@@ -5087,7 +5448,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       <button
                         type="submit"
                         disabled={authSubmitting}
-                        className="w-full h-11 rounded-xl bg-gradient-to-b from-zinc-200 via-zinc-300 to-zinc-500 hover:brightness-105 active:scale-[0.99] disabled:opacity-50 text-zinc-950 font-bold text-sm flex items-center justify-center gap-1.5 shadow-[0_6px_20px_rgba(255,255,255,0.14)] transition cursor-pointer"
+                        className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${t.silverCta}`}
                       >
                         <span>
                           {authSubmitting
@@ -5102,27 +5463,35 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       </button>
 
                       <div className="flex items-center gap-3 py-0.5">
-                        <span className="h-[1px] flex-1 bg-zinc-700/80" />
-                        <span className="text-[11px] text-zinc-400">
+                        <span
+                          className={`h-[1px] flex-1 ${
+                            isLight ? "bg-zinc-200" : "bg-zinc-800"
+                          }`}
+                        />
+                        <span className={`text-[11px] ${t.mutedText}`}>
                           {lang === "bn" ? "অথবা" : "or"}
                         </span>
-                        <span className="h-[1px] flex-1 bg-zinc-700/80" />
+                        <span
+                          className={`h-[1px] flex-1 ${
+                            isLight ? "bg-zinc-200" : "bg-zinc-800"
+                          }`}
+                        />
                       </div>
 
                       <div className="grid grid-cols-1 gap-2.5">
                         <button
                           type="button"
                           onClick={() => handleGoogleAuth(false)}
-                          className="h-10 rounded-xl bg-zinc-950/80 hover:bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
+                          className={`h-10 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${t.pillBtn}`}
                         >
-                          <span className="w-4 h-4 rounded-full bg-white text-[10px] font-black flex items-center justify-center text-[#EA4335]">
+                          <span className="w-4 h-4 rounded-full bg-white text-[10px] font-black flex items-center justify-center text-[#EA4335] border border-zinc-200">
                             G
                           </span>
                           <span>Google</span>
                         </button>
-                        </div>
+                      </div>
 
-                      <p className="text-center text-xs text-zinc-400 pt-1">
+                      <p className={`text-center text-xs pt-1 ${t.mutedText}`}>
                         {lang === "bn"
                           ? "অ্যাকাউন্ট নেই? "
                           : "Don't have an account? "}
@@ -5132,7 +5501,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                             setAuthMode("register");
                             setLoginError("");
                           }}
-                          className="text-white font-bold underline underline-offset-4 hover:text-zinc-200 cursor-pointer"
+                          className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
                         >
                           {lang === "bn" ? "সাইন আপ" : "Sign Up"}
                         </button>
@@ -5142,20 +5511,24 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
 
                   {authMode === "register" && (
                     <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
-                      <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-10">
-                        <User className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
+                      <div
+                        className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
+                      >
+                        <User className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
                         <input
                           type="text"
                           required
                           placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
                           value={regName}
                           onChange={(e) => setRegName(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
+                          className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
                         />
                       </div>
 
-                      <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-10">
-                        <Mail className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
+                      <div
+                        className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
+                      >
+                        <Mail className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
                         <input
                           type="email"
                           required
@@ -5166,12 +5539,14 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           }
                           value={regEmail}
                           onChange={(e) => setRegEmail(e.target.value)}
-                          className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
+                          className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
                         />
                       </div>
 
                       <div className="grid grid-cols-2 gap-2">
-                        <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3 h-10">
+                        <div
+                          className={`flex items-center rounded-xl px-3 h-10 ${t.authField}`}
+                        >
                           <input
                             type="password"
                             required
@@ -5180,10 +5555,12 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                             }
                             value={regPassword}
                             onChange={(e) => setRegPassword(e.target.value)}
-                            className="w-full bg-transparent text-xs text-white placeholder:text-zinc-400 outline-none"
+                            className={`w-full bg-transparent text-xs outline-none ${t.titleText}`}
                           />
                         </div>
-                        <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3 h-10">
+                        <div
+                          className={`flex items-center rounded-xl px-3 h-10 ${t.authField}`}
+                        >
                           <input
                             type="password"
                             required
@@ -5192,17 +5569,19 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                             onChange={(e) =>
                               setRegConfirmPassword(e.target.value)
                             }
-                            className="w-full bg-transparent text-xs text-white placeholder:text-zinc-400 outline-none"
+                            className={`w-full bg-transparent text-xs outline-none ${t.titleText}`}
                           />
                         </div>
                       </div>
 
-                      <label className="inline-flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer pt-0.5">
+                      <label
+                        className={`inline-flex items-center gap-2 text-[11px] cursor-pointer pt-0.5 ${t.bodyText}`}
+                      >
                         <input
                           type="checkbox"
                           checked={agreeTerms}
                           onChange={(e) => setAgreeTerms(e.target.checked)}
-                          className="accent-zinc-300 rounded"
+                          className="rounded cursor-pointer"
                         />
                         <span>
                           {lang === "bn"
@@ -5212,7 +5591,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       </label>
 
                       {loginError && (
-                        <p className="text-xs text-rose-400 font-medium">
+                        <p className="text-xs text-rose-500 font-medium">
                           {loginError}
                         </p>
                       )}
@@ -5220,7 +5599,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       <button
                         type="submit"
                         disabled={authSubmitting}
-                        className="w-full h-11 rounded-xl bg-gradient-to-b from-zinc-200 via-zinc-300 to-zinc-500 hover:brightness-105 disabled:opacity-50 text-zinc-950 font-bold text-xs sm:text-sm transition cursor-pointer"
+                        className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
                       >
                         {authSubmitting
                           ? lang === "bn"
@@ -5231,7 +5610,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           : "Create Account"}
                       </button>
 
-                      <p className="text-center text-xs text-zinc-400 pt-1">
+                      <p className={`text-center text-xs pt-1 ${t.mutedText}`}>
                         {lang === "bn"
                           ? "ইতোমধ্যে অ্যাকাউন্ট আছে? "
                           : "Already have an account? "}
@@ -5241,7 +5620,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                             setAuthMode("login");
                             setLoginError("");
                           }}
-                          className="text-white font-bold underline underline-offset-4 cursor-pointer"
+                          className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
                         >
                           {lang === "bn" ? "লগইন" : "Login"}
                         </button>
@@ -5255,26 +5634,30 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                         onSubmit={handleForgotPassword}
                         className="space-y-3"
                       >
-                        <div className="flex items-center bg-zinc-950/75 border border-zinc-700/80 focus-within:border-zinc-400 rounded-xl px-3.5 h-11">
-                          <Mail className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
+                        <div
+                          className={`flex items-center rounded-xl px-3.5 h-11 ${t.authField}`}
+                        >
+                          <Mail
+                            className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
+                          />
                           <input
                             type="email"
                             required
                             placeholder="Email Address"
                             value={forgotIdentifier}
                             onChange={(e) => setForgotIdentifier(e.target.value)}
-                            className="w-full bg-transparent text-xs sm:text-sm text-white placeholder:text-zinc-400 outline-none"
+                            className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
                           />
                         </div>
                         {loginError && (
-                          <p className="text-xs text-rose-400 font-medium">
+                          <p className="text-xs text-rose-500 font-medium">
                             {loginError}
                           </p>
                         )}
                         <button
                           type="submit"
                           disabled={authSubmitting}
-                          className="w-full h-11 rounded-xl bg-gradient-to-b from-zinc-200 via-zinc-300 to-zinc-500 hover:brightness-105 disabled:opacity-50 text-zinc-950 font-bold text-sm transition cursor-pointer"
+                          className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-sm transition cursor-pointer ${t.silverCta}`}
                         >
                           {authSubmitting
                             ? lang === "bn"
@@ -5286,7 +5669,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                         </button>
                       </form>
                       {forgotNotice && (
-                        <p className="text-xs text-emerald-400">
+                        <p className="text-xs text-emerald-500 font-medium">
                           {forgotNotice}
                         </p>
                       )}
@@ -5296,7 +5679,7 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           setAuthMode("login");
                           setLoginError("");
                         }}
-                        className="w-full text-center text-xs text-zinc-300 hover:text-white underline underline-offset-4 cursor-pointer"
+                        className={`w-full text-center text-xs underline underline-offset-4 cursor-pointer ${t.bodyText}`}
                       >
                         {lang === "bn" ? "← লগইনে ফিরুন" : "← Back to Login"}
                       </button>
@@ -5629,63 +6012,74 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                       isLight ? "divide-zinc-200" : "divide-zinc-800"
                     }`}
                   >
-{cart.map((item, idx) => {
-  const itemThumb = getImageForColor(item.product, item.selectedColor);
-  return (
-    <div
-      key={`${item.product.id}-${item.selectedOption}-${item.selectedColor}`}
-      className="py-3.5 flex items-center justify-between gap-3"
-    >
-      <div className="flex items-center gap-3 min-w-0">
-        <img
-          src={itemThumb}
-          alt={item.product.name}
-          className="w-14 h-14 rounded-xl object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
-        />
-        <div className="min-w-0">
-          <h4 className={`font-semibold text-sm truncate ${t.titleText}`}>
-            {item.product.name}
-          </h4>
-          <span className={`text-xs block ${t.mutedText}`}>
-            {item.selectedOption
-              ? `${lang === "bn" ? "সাইজ:" : "Size:"} ${item.selectedOption} `
-              : ""}
-            {item.selectedColor ? `• ${item.selectedColor}` : ""}
-          </span>
-          <p className={`text-sm font-bold mt-0.5 ${t.bodyText}`}>
-            ৳{item.product.price * item.quantity}
-          </p>
-        </div>
-      </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => updateQty(idx, -1)}
-                            className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
-                          >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <span
-                            className={`text-sm font-bold w-5 text-center ${t.titleText}`}
-                          >
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateQty(idx, 1)}
-                            className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeItem(idx)}
-                            className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-full ml-1 cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                    {cart.map((item, idx) => {
+                      const itemThumb = getImageForColor(
+                        item.product,
+                        item.selectedColor
+                      );
+                      return (
+                        <div
+                          key={`${item.product.id}-${item.selectedOption}-${item.selectedColor}`}
+                          className="py-3.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={itemThumb}
+                              alt={item.product.name}
+                              className="w-14 h-14 rounded-xl object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
+                            />
+                            <div className="min-w-0">
+                              <h4
+                                className={`font-semibold text-sm truncate ${t.titleText}`}
+                              >
+                                {item.product.name}
+                              </h4>
+                              <span className={`text-xs block ${t.mutedText}`}>
+                                {item.selectedOption
+                                  ? `${lang === "bn" ? "সাইজ:" : "Size:"} ${
+                                      item.selectedOption
+                                    } `
+                                  : ""}
+                                {item.selectedColor
+                                  ? `• ${item.selectedColor}`
+                                  : ""}
+                              </span>
+                              <p
+                                className={`text-sm font-bold mt-0.5 ${t.bodyText}`}
+                              >
+                                ৳{item.product.price * item.quantity}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => updateQty(idx, -1)}
+                              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span
+                              className={`text-sm font-bold w-5 text-center ${t.titleText}`}
+                            >
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateQty(idx, 1)}
+                              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeItem(idx)}
+                              className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-full ml-1 cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
                       );
                     })}
                   </div>
@@ -5860,52 +6254,79 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                                 : `Pay Delivery Charge Now (৳${advancePayableNow}):`}
                             </p>
                             {isMobileWalletPayment ? (
-  <div className="flex items-center justify-between gap-2">
-    <p className={`font-semibold ${t.bodyText}`}>
-      {paymentMethod} Send Money Number:{" "}
-      <span className={`font-mono font-bold ${t.titleText}`}>
-        {activeWalletNumber}
-      </span>
-    </p>
-    <button
-      type="button"
-      onClick={() => void handleCopyWalletNumber(activeWalletNumber)}
-      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${t.pillBtn}`}
-    >
-      {copiedWallet
-        ? lang === "bn"
-          ? "কপিড ✓"
-          : "Copied ✓"
-        : lang === "bn"
-        ? "কপি"
-        : "Copy"}
-    </button>
-  </div>
-) : (
-  <div className={`space-y-1 ${t.mutedText}`}>
-    {(
-      [
-        ["bKash", deliveryConfig.bkashNumber || "01782141520"],
-        ["Nagad", deliveryConfig.nagadNumber || "01782141520"],
-        ["Rocket", deliveryConfig.rocketNumber || "015339196489"],
-      ] as const
-    ).map(([label, num]) => (
-      <div key={label} className="flex items-center justify-between gap-2">
-        <p>
-          {label}:{" "}
-          <span className={`font-mono font-bold ${t.titleText}`}>{num}</span>
-        </p>
-        <button
-          type="button"
-          onClick={() => void handleCopyWalletNumber(num)}
-          className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${t.pillBtn}`}
-        >
-          {lang === "bn" ? "কপি" : "Copy"}
-        </button>
-      </div>
-    ))}
-  </div>
-)}
+                              <div className="flex items-center justify-between gap-2">
+                                <p className={`font-semibold ${t.bodyText}`}>
+                                  {paymentMethod} Send Money Number:{" "}
+                                  <span
+                                    className={`font-mono font-bold ${t.titleText}`}
+                                  >
+                                    {activeWalletNumber}
+                                  </span>
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyWalletNumber(
+                                      activeWalletNumber
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${t.pillBtn}`}
+                                >
+                                  {copiedWallet
+                                    ? lang === "bn"
+                                      ? "কপিড ✓"
+                                      : "Copied ✓"
+                                    : lang === "bn"
+                                    ? "কপি"
+                                    : "Copy"}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className={`space-y-1 ${t.mutedText}`}>
+                                {(
+                                  [
+                                    [
+                                      "bKash",
+                                      deliveryConfig.bkashNumber ||
+                                        "01782141520",
+                                    ],
+                                    [
+                                      "Nagad",
+                                      deliveryConfig.nagadNumber ||
+                                        "01782141520",
+                                    ],
+                                    [
+                                      "Rocket",
+                                      deliveryConfig.rocketNumber ||
+                                        "015339196489",
+                                    ],
+                                  ] as const
+                                ).map(([label, num]) => (
+                                  <div
+                                    key={label}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <p>
+                                      {label}:{" "}
+                                      <span
+                                        className={`font-mono font-bold ${t.titleText}`}
+                                      >
+                                        {num}
+                                      </span>
+                                    </p>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleCopyWalletNumber(num)
+                                      }
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${t.pillBtn}`}
+                                    >
+                                      {lang === "bn" ? "কপি" : "Copy"}
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                             <input
                               type="tel"
                               required={advancePayableNow > 0}
@@ -5933,38 +6354,49 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           </div>
                         )}
                       </div>
-<div className={`rounded-2xl p-4 space-y-2.5 ${t.surface}`}>
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={couponCode}
-            onChange={(e) => setCouponCode(e.target.value)}
-            placeholder={
-              lang === "bn"
-                ? "কুপন কোড (যেমন: MAVERON10)"
-                : "Promo code (e.g. MAVERON10)"
-            }
-            className={`flex-1 rounded-xl px-3 py-2 text-xs sm:text-sm outline-none uppercase ${t.input}`}
-          />
-          <button
-            type="button"
-            onClick={handleApplyCoupon}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold cursor-pointer shrink-0 ${t.pillBtn}`}
-          >
-            {lang === "bn" ? "অ্যাপ্লাই" : "Apply Coupon"}
-          </button>
-        </div>
 
-        {couponMessage && (
-          <p
-            className={`text-xs font-medium ${
-              appliedCoupon ? "text-emerald-500" : "text-rose-500"
-            }`}
-          >
-            {couponMessage}
-          </p>
-        )}
-      </div>
+                      <div className={`rounded-2xl p-4 space-y-2.5 ${t.surface}`}>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={couponCode}
+                            onChange={(e) => setCouponCode(e.target.value)}
+                            placeholder={
+                              lang === "bn"
+                                ? "অ্যাডমিন কুপন কোড লিখুন"
+                                : "Enter coupon code"
+                            }
+                            className={`flex-1 rounded-xl px-3 py-2 text-xs sm:text-sm outline-none uppercase ${t.input}`}
+                          />
+                          <button
+                            type="button"
+                            disabled={applyingCoupon}
+                            onClick={() => void handleApplyCoupon()}
+                            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold disabled:opacity-50 cursor-pointer shrink-0 ${t.pillBtn}`}
+                          >
+                            {applyingCoupon
+                              ? lang === "bn"
+                                ? "যাচাই..."
+                                : "Checking..."
+                              : lang === "bn"
+                              ? "অ্যাপ্লাই"
+                              : "Apply Coupon"}
+                          </button>
+                        </div>
+
+                        {couponMessage && (
+                          <p
+                            className={`text-xs font-medium ${
+                              appliedCoupon
+                                ? "text-emerald-500"
+                                : "text-rose-500"
+                            }`}
+                          >
+                            {couponMessage}
+                          </p>
+                        )}
+                      </div>
+
                       <div
                         className={`rounded-2xl p-4 space-y-2 text-sm ${t.surface}`}
                       >
@@ -5977,15 +6409,15 @@ const PROMO_CODES: Record<string, { type: "percent" | "flat"; value: number }> =
                           </span>
                         </div>
                         {couponDiscount > 0 && (
-          <div className="flex justify-between text-emerald-500 font-semibold">
-            <span>
-              {lang === "bn"
-                ? `কুপন ডিসকাউন্ট (${appliedCoupon?.code})`
-                : `Coupon (${appliedCoupon?.code})`}
-            </span>
-            <span>-৳{couponDiscount}</span>
-          </div>
-        )}
+                          <div className="flex justify-between text-emerald-500 font-semibold">
+                            <span>
+                              {lang === "bn"
+                                ? `কুপন ডিসকাউন্ট (${appliedCoupon?.code})`
+                                : `Coupon (${appliedCoupon?.code})`}
+                            </span>
+                            <span>-৳{couponDiscount}</span>
+                          </div>
+                        )}
                         <div className={`flex justify-between ${t.mutedText}`}>
                           <span>
                             {lang === "bn"

@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 import { connectDB } from "@/app/lib/mongodb";
 import { Order } from "@/app/models/Order";
 
+let cachedPathaoToken: { token: string; expiresAt: number } | null = null;
+
 function normalizePhone(raw: string): string {
   const digits = String(raw || "").replace(/\D/g, "");
   if (digits.startsWith("880") && digits.length >= 13) {
@@ -45,6 +47,49 @@ function getPathaoBaseUrl(): string {
   return raw.replace(/\/+$/, "");
 }
 
+async function getPathaoAccessToken(): Promise<string | null> {
+  if (
+    !process.env.PATHAO_CLIENT_ID ||
+    !process.env.PATHAO_CLIENT_SECRET ||
+    !process.env.PATHAO_USERNAME ||
+    !process.env.PATHAO_PASSWORD
+  ) {
+    return null;
+  }
+
+  const now = Date.now();
+  if (cachedPathaoToken && cachedPathaoToken.expiresAt > now + 30_000) {
+    return cachedPathaoToken.token;
+  }
+
+  const baseUrl = getPathaoBaseUrl();
+  const tokenRes = await fetch(`${baseUrl}/aladdin/api/v1/issue-token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      client_id: process.env.PATHAO_CLIENT_ID,
+      client_secret: process.env.PATHAO_CLIENT_SECRET,
+      grant_type: "password",
+      username: process.env.PATHAO_USERNAME,
+      password: process.env.PATHAO_PASSWORD,
+    }),
+    cache: "no-store",
+  });
+
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  if (!tokenRes.ok || !tokenData?.access_token) {
+    return null;
+  }
+
+  const expiresInSec = Number(tokenData.expires_in) || 3600;
+  cachedPathaoToken = {
+    token: String(tokenData.access_token),
+    expiresAt: now + expiresInSec * 1000,
+  };
+
+  return cachedPathaoToken.token;
+}
+
 async function fetchLiveCourierStatus(
   courierName: string,
   trackingCode: string
@@ -73,48 +118,30 @@ async function fetchLiveCourierStatus(
       );
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
-        return String(
-          data?.delivery_status || data?.status || "In Transit"
-        );
+        return String(data?.delivery_status || data?.status || "In Transit");
       }
     }
 
-    if (
-      c.includes("pathao") &&
-      process.env.PATHAO_CLIENT_ID &&
-      process.env.PATHAO_CLIENT_SECRET &&
-      process.env.PATHAO_USERNAME &&
-      process.env.PATHAO_PASSWORD
-    ) {
+    if (c.includes("pathao")) {
+      const accessToken = await getPathaoAccessToken();
+      if (!accessToken) return null;
+
       const baseUrl = getPathaoBaseUrl();
-      const tokenRes = await fetch(`${baseUrl}/aladdin/api/v1/issue-token`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          client_id: process.env.PATHAO_CLIENT_ID,
-          client_secret: process.env.PATHAO_CLIENT_SECRET,
-          grant_type: "password",
-          username: process.env.PATHAO_USERNAME,
-          password: process.env.PATHAO_PASSWORD,
-        }),
-      });
-      const tokenData = await tokenRes.json().catch(() => ({}));
-      if (tokenRes.ok && tokenData?.access_token) {
-        const infoRes = await fetch(
-          `${baseUrl}/aladdin/api/v1/orders/${encodeURIComponent(code)}/info`,
-          {
-            headers: {
-              Authorization: `Bearer ${tokenData.access_token}`,
-            },
-            cache: "no-store",
-          }
-        );
-        if (infoRes.ok) {
-          const infoData = await infoRes.json().catch(() => ({}));
-          return String(
-            infoData?.data?.order_status || infoData?.order_status || "In Transit"
-          );
+      const infoRes = await fetch(
+        `${baseUrl}/aladdin/api/v1/orders/${encodeURIComponent(code)}/info`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+          cache: "no-store",
         }
+      );
+
+      if (infoRes.ok) {
+        const infoData = await infoRes.json().catch(() => ({}));
+        return String(
+          infoData?.data?.order_status || infoData?.order_status || "In Transit"
+        );
       }
     }
   } catch {
@@ -163,7 +190,7 @@ export async function GET(req: NextRequest) {
       $or: queryConditions,
     })
       .select(
-        "_id orderId customerName phone address items totalAmount status courierName courierTrackingCode createdAt"
+        "_id orderId customerName phone address items totalAmount deliveryCharge advancePaidAmount codDueAmount status courierName courierTrackingCode createdAt"
       )
       .lean();
 
@@ -192,6 +219,22 @@ export async function GET(req: NextRequest) {
             ? await fetchLiveCourierStatus(courierName, courierTrackingCode)
             : null;
 
+        const totalAmount = Number(doc.totalAmount) || 0;
+        const deliveryCharge =
+          typeof doc.deliveryCharge === "number"
+            ? Number(doc.deliveryCharge)
+            : undefined;
+        const advancePaidAmount =
+          typeof doc.advancePaidAmount === "number"
+            ? Number(doc.advancePaidAmount)
+            : deliveryCharge;
+        const codDueAmount =
+          typeof doc.codDueAmount === "number"
+            ? Number(doc.codDueAmount)
+            : typeof advancePaidAmount === "number"
+            ? Math.max(0, totalAmount - advancePaidAmount)
+            : undefined;
+
         return {
           _id: String(doc._id),
           orderId: doc.orderId ? String(doc.orderId) : undefined,
@@ -207,10 +250,14 @@ export async function GET(req: NextRequest) {
                 color: item.color ? String(item.color) : undefined,
               }))
             : [],
-          totalAmount: Number(doc.totalAmount) || 0,
+          totalAmount,
+          deliveryCharge,
+          advancePaidAmount,
+          codDueAmount,
           status: String(doc.status || "Pending"),
           courierName,
           courierTrackingCode,
+          courierTrackingId: courierTrackingCode,
           liveCourierStatus,
           createdAt: doc.createdAt
             ? new Date(doc.createdAt as string | Date).toISOString()

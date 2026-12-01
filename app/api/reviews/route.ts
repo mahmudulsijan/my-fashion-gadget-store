@@ -8,7 +8,7 @@ type ReviewStatus = (typeof ALLOWED_REVIEW_STATUSES)[number];
 
 const ReviewSchema = new mongoose.Schema(
   {
-    productId: { type: String },
+    productId: { type: String, required: true, trim: true, index: true },
     name: { type: String, required: true, trim: true },
     email: { type: String, trim: true, lowercase: true },
     rating: { type: Number, required: true, min: 1, max: 5, default: 5 },
@@ -38,7 +38,7 @@ function normalizeStatus(rawStatus: unknown): ReviewStatus {
 function formatReview(doc: any) {
   return {
     id: String(doc._id),
-    productId: doc.productId ? String(doc.productId) : undefined,
+    productId: doc.productId ? String(doc.productId).trim() : "",
     name: String(doc.name || ""),
     email: doc.email ? String(doc.email) : undefined,
     rating: Number(doc.rating) || 5,
@@ -53,7 +53,7 @@ function formatReview(doc: any) {
 export async function GET(req: NextRequest) {
   try {
     await connectDB();
-    const productId = req.nextUrl.searchParams.get("productId");
+    const productId = String(req.nextUrl.searchParams.get("productId") || "").trim();
     const includeAll =
       req.nextUrl.searchParams.get("all") === "true" &&
       hasAdminAccess(req, ["admin", "staff"]);
@@ -61,12 +61,10 @@ export async function GET(req: NextRequest) {
     const baseConditions: Record<string, unknown>[] = [];
 
     if (productId) {
+      baseConditions.push({ productId });
+    } else if (!includeAll) {
       baseConditions.push({
-        $or: [
-          { productId },
-          { productId: { $exists: false } },
-          { productId: null },
-        ],
+        productId: { $exists: true, $nin: ["", null] },
       });
     }
 
@@ -78,7 +76,9 @@ export async function GET(req: NextRequest) {
       baseConditions.length > 0 ? { $and: baseConditions } : {};
 
     const docs = await ReviewModel.find(query).sort({ createdAt: -1 }).lean();
-    const reviews = docs.map(formatReview);
+    const reviews = docs
+      .map(formatReview)
+      .filter((r) => Boolean(r.productId));
 
     return NextResponse.json({ success: true, reviews });
   } catch (err) {
@@ -95,10 +95,18 @@ export async function POST(req: NextRequest) {
     await connectDB();
     const body = await req.json();
 
+    const productId = String(body?.productId || "").trim();
     const name = String(body?.name || "").trim();
     const email = body?.email ? String(body.email).trim().toLowerCase() : undefined;
     const comment = String(body?.comment || "").trim();
     const rating = Math.min(5, Math.max(1, Number(body?.rating) || 5));
+
+    if (!productId) {
+      return NextResponse.json(
+        { success: false, message: "Product ID is required" },
+        { status: 400 }
+      );
+    }
 
     if (!name || !comment) {
       return NextResponse.json(
@@ -108,7 +116,7 @@ export async function POST(req: NextRequest) {
     }
 
     const created = await ReviewModel.create({
-      productId: body?.productId ? String(body.productId) : undefined,
+      productId,
       name,
       email,
       rating,

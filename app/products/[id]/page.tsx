@@ -22,6 +22,8 @@ import {
   Sun,
   Moon,
   Globe,
+  X,
+  ZoomIn,
 } from "lucide-react";
 
 type ApiProduct = {
@@ -49,6 +51,7 @@ type ProductReview = {
   comment: string;
   photo?: string;
   status?: string;
+  createdAt?: string;
 };
 
 type Lang = "en" | "bn";
@@ -145,7 +148,7 @@ function resolveColorImages(
   return map;
 }
 
-// Show ONLY approved reviews (exclude pending/rejected)
+// Strict filter: ONLY approved reviews with valid productId and content
 function sanitizeReviews(raw: unknown): ProductReview[] {
   if (!Array.isArray(raw)) return [];
   const blocked = new Set([
@@ -177,31 +180,45 @@ function sanitizeReviews(raw: unknown): ProductReview[] {
         typeof item.photo === "string" && item.photo.trim().length > 0
           ? item.photo.trim()
           : undefined;
+      const rawPid =
+        item.productId ??
+        item.product_id ??
+        (item.product && typeof item.product === "object"
+          ? (item.product as Record<string, unknown>).id ||
+            (item.product as Record<string, unknown>)._id
+          : undefined);
       const productId =
-        typeof item.productId === "string" && item.productId.trim().length > 0
-          ? item.productId.trim()
+        typeof rawPid === "string" || typeof rawPid === "number"
+          ? String(rawPid).trim()
           : undefined;
       const status =
         typeof item.status === "string" && item.status.trim().length > 0
           ? item.status.trim()
           : "approved";
+      const createdAt =
+        typeof item.createdAt === "string" && item.createdAt.trim().length > 0
+          ? item.createdAt.trim()
+          : undefined;
+
       return {
         id:
           typeof item.id === "string" && item.id.trim().length > 0
             ? item.id.trim()
             : typeof item._id === "string" && item._id.trim().length > 0
             ? item._id.trim()
-            : `pr-${idx}-${name}`,
+            : `pr-${productId || "unknown"}-${idx}-${name}`,
         productId,
         name,
         rating,
         comment,
         photo,
         status,
+        createdAt,
       };
     })
     .filter(
       (r) =>
+        Boolean(r.productId) &&
         r.name.length > 0 &&
         r.comment.length > 0 &&
         !blocked.has(r.name.toLowerCase())
@@ -322,7 +339,7 @@ function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
 
 function ProductDetailsContent() {
   const params = useParams<{ id: string }>();
-  const productId = String(params?.id || "");
+  const routeId = String(params?.id || "").trim();
 
   const [isMounted, setIsMounted] = useState(false);
   const [lang, setLang] = useState<Lang>("en");
@@ -349,8 +366,17 @@ function ProductDetailsContent() {
   const [revPhoto, setRevPhoto] = useState("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [reviewNotice, setReviewNotice] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  const [lightboxImg, setLightboxImg] = useState<{
+    src: string;
+    caption: string;
+  } | null>(null);
 
   const isLight = isMounted && themeMode === "light";
+  const activeProductId = useMemo(
+    () => String(product?.id || routeId || "").trim(),
+    [product?.id, routeId]
+  );
 
   const t = {
     pageBg: isLight
@@ -448,7 +474,8 @@ function ProductDetailsContent() {
           );
           setAllProducts(list);
           const found =
-            list.find((p: ApiProduct) => p.id === productId) || null;
+            list.find((p: ApiProduct) => String(p.id).trim() === routeId) ||
+            null;
           if (found) {
             setProduct(found);
             setActiveImgIdx(0);
@@ -467,62 +494,44 @@ function ProductDetailsContent() {
         if (active) setLoading(false);
       }
     }
-    if (productId) load();
+    if (routeId) load();
     return () => {
       active = false;
     };
-  }, [productId]);
+  }, [routeId]);
 
   useEffect(() => {
-    if (!productId) return;
+    if (!activeProductId) return;
     let active = true;
+    const targetId = activeProductId;
 
     async function loadApprovedProductReviews() {
-      let localClean: ProductReview[] = [];
+      setReviews([]);
       try {
-        const saved = localStorage.getItem(`maveron_reviews_${productId}`);
-        if (saved) {
-          localClean = sanitizeReviews(JSON.parse(saved)).filter(
-            (r) => !r.productId || r.productId === productId
-          );
-        }
+        localStorage.removeItem(`maveron_reviews_${targetId}`);
       } catch {
-        localClean = [];
+        // ignore
       }
 
       try {
-        const res = await fetch(`/api/reviews?t=${Date.now()}`, {
-          cache: "no-store",
-        });
+        const res = await fetch(
+          `/api/reviews?productId=${encodeURIComponent(targetId)}&t=${Date.now()}`,
+          { cache: "no-store" }
+        );
         const data = await res.json();
         if (active && res.ok && data?.success && Array.isArray(data.reviews)) {
-          const apiClean = sanitizeReviews(data.reviews).filter(
-            (r) => r.productId === productId
+          const strictProductReviews = sanitizeReviews(data.reviews).filter(
+            (r) => String(r.productId || "").trim() === targetId
           );
-          const mapById = new Map<string, ProductReview>();
-          for (const item of [...apiClean, ...localClean]) {
-            if (!mapById.has(item.id)) {
-              mapById.set(item.id, item);
-            }
-          }
-          const merged = Array.from(mapById.values());
-          setReviews(merged);
-          try {
-            localStorage.setItem(
-              `maveron_reviews_${productId}`,
-              JSON.stringify(merged)
-            );
-          } catch {
-            // ignore
-          }
+          setReviews(strictProductReviews);
           return;
         }
       } catch {
-        // fallback to local approved reviews
+        // ignore error
       }
 
       if (active) {
-        setReviews(localClean);
+        setReviews([]);
       }
     }
 
@@ -530,7 +539,7 @@ function ProductDetailsContent() {
     return () => {
       active = false;
     };
-  }, [productId]);
+  }, [activeProductId]);
 
   const handleSelectColor = (col: string) => {
     setSelectedColor(col);
@@ -567,6 +576,15 @@ function ProductDetailsContent() {
     if (reviews.length === 0) return null;
     const sum = reviews.reduce((acc, r) => acc + r.rating, 0);
     return (sum / reviews.length).toFixed(1);
+  }, [reviews]);
+
+  const ratingBreakdown = useMemo(() => {
+    const counts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    for (const r of reviews) {
+      const star = Math.min(5, Math.max(1, Math.round(r.rating)));
+      counts[star] = (counts[star] || 0) + 1;
+    }
+    return counts;
   }, [reviews]);
 
   const displayedMainImage = useMemo(() => {
@@ -681,30 +699,56 @@ function ProductDetailsContent() {
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) return;
+    setReviewError("");
+    if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
+      setReviewError(
+        lang === "bn"
+          ? "৫ MB-এর কম সাইজের বৈধ ছবি নির্বাচন করুন।"
+          : "Please select a valid image under 5MB."
+      );
+      e.target.value = "";
+      return;
+    }
     setUploadingPhoto(true);
     try {
       const url = await uploadReviewImageToCloudinary(file);
       setRevPhoto(url);
     } catch {
-      // ignore upload error
+      setReviewError(
+        lang === "bn"
+          ? "ছবি আপলোড করা যায়নি, আবার চেষ্টা করুন।"
+          : "Photo upload failed. Please try again."
+      );
     } finally {
       setUploadingPhoto(false);
       e.target.value = "";
     }
   };
 
-  const handleReviewSubmit = async (e: React.FormEvent) => {
+ const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const scopedPid = String(product?.id || "").trim();
+    if (!scopedPid) {
+      setReviewError(
+        lang === "bn"
+          ? "প্রোডাক্ট আইডি পাওয়া যায়নি, পেজ রিফ্রেশ করে আবার চেষ্টা করুন।"
+          : "Product ID missing. Please refresh the page and try again."
+      );
+      return;
+    }
     if (!revName.trim() || !revComment.trim()) return;
+
     setReviewNotice("");
+    setReviewError("");
 
     const payload = {
-      productId,
+      productId: scopedPid,
+      productName: product?.name,
       name: revName.trim(),
       rating: revRating,
       comment: revComment.trim(),
       photo: revPhoto || undefined,
+      status: "pending",
     };
 
     try {
@@ -717,21 +761,33 @@ function ProductDetailsContent() {
       if (res.ok && data?.success) {
         setReviewNotice(
           lang === "bn"
-            ? "রিভিউ জমা হয়েছে! অ্যাডমিন অ্যাপ্রুভ করলে স্টোরে দেখা যাবে।"
-            : "Review submitted! It will be displayed once approved by admin."
+            ? "রিভিউ জমা হয়েছে! অ্যাডমিন অ্যাপ্রুভ করলে এই প্রোডাক্টের রিভিউতে দেখা যাবে।"
+            : "Review submitted! It will appear on this product once approved by admin."
+        );
+        setRevName("");
+        setRevComment("");
+        setRevRating(5);
+        setRevPhoto("");
+      } else {
+        setReviewError(
+          String(
+            data?.message ||
+              (lang === "bn"
+                ? "রিভিউ সাবমিট করা যায়নি, আবার চেষ্টা করুন।"
+                : "Could not submit review. Please try again.")
+          )
         );
       }
     } catch {
-      // ignore network error
+      setReviewError(
+        lang === "bn"
+          ? "নেটওয়ার্ক সমস্যা হয়েছে, আবার চেষ্টা করুন।"
+          : "Network error. Please try again."
+      );
     }
-
-    setRevName("");
-    setRevComment("");
-    setRevRating(5);
-    setRevPhoto("");
   };
 
-  if (loading) {
+    if (loading) {
     return (
       <div
         suppressHydrationWarning
@@ -796,7 +852,10 @@ function ProductDetailsContent() {
       data-theme={isMounted ? themeMode : "night"}
       className={`min-h-screen pb-16 ${t.pageBg}`}
     >
-      <header suppressHydrationWarning className={`sticky top-0 z-30 ${t.headerBg}`}>
+      <header
+        suppressHydrationWarning
+        className={`sticky top-0 z-30 ${t.headerBg}`}
+      >
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <Link
             href="/"
@@ -866,7 +925,7 @@ function ProductDetailsContent() {
               onMouseLeave={() => setIsZoomed(false)}
               onMouseMove={handleMouseMove}
               onClick={() => setIsZoomed((z) => !z)}
-              className={`aspect-square rounded-2xl overflow-hidden cursor-zoom-in relative ${t.surfaceAlt}`}
+              className={`aspect-square rounded-2xl overflow-hidden cursor-zoom-in relative p-3 flex items-center justify-center ${t.surfaceAlt}`}
             >
               <img
                 key={`${product.id}-${activeImgIdx}-${displayedMainImage}`}
@@ -874,9 +933,9 @@ function ProductDetailsContent() {
                 alt={product.name}
                 style={{
                   transformOrigin: zoomOrigin,
-                  transform: isZoomed ? "scale(1.75)" : "scale(1)",
+                  transform: isZoomed ? "scale(1.65)" : "scale(1)",
                 }}
-                className="w-full h-full object-cover transition-transform duration-200"
+                className="w-full h-full object-contain transition-transform duration-200"
               />
             </div>
 
@@ -887,7 +946,9 @@ function ProductDetailsContent() {
                     key={`${imgUrl.slice(0, 24)}-${idx}`}
                     type="button"
                     onClick={() => setActiveImgIdx(idx)}
-                    className={`w-16 h-16 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer ${
+                    className={`w-16 h-16 rounded-xl overflow-hidden border-2 shrink-0 p-1 flex items-center justify-center cursor-pointer ${
+                      t.surfaceAlt
+                    } ${
                       activeImgIdx === idx
                         ? isLight
                           ? "border-zinc-950"
@@ -898,7 +959,7 @@ function ProductDetailsContent() {
                     <img
                       src={imgUrl}
                       alt={`${product.name} view ${idx + 1}`}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                   </button>
                 ))}
@@ -1141,7 +1202,7 @@ function ProductDetailsContent() {
                     <img
                       src={item.images[0]}
                       alt={item.name}
-                      className="w-14 h-14 rounded-xl object-cover"
+                      className="w-14 h-14 rounded-xl object-contain p-1"
                     />
                     <div>
                       <p className={`text-xs font-bold ${t.titleText}`}>
@@ -1170,15 +1231,68 @@ function ProductDetailsContent() {
           </div>
         )}
 
+        {/* Upgraded Product-Scoped Customer Reviews Section */}
         <div
           suppressHydrationWarning
-          className={`rounded-3xl p-6 space-y-5 ${t.surface}`}
+          className={`rounded-3xl p-6 space-y-6 ${t.surface}`}
         >
-          <h2 className={`text-lg font-bold ${t.titleText}`}>
-            {isMounted && lang === "bn"
-              ? `কাস্টমার রিভিউ (${reviews.length})`
-              : `Customer Reviews with Photos (${reviews.length})`}
-          </h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/30 pb-4">
+            <div>
+              <h2 className={`text-lg font-bold ${t.titleText}`}>
+                {isMounted && lang === "bn"
+                  ? `কাস্টমার রিভিউ (${reviews.length})`
+                  : `Customer Reviews with Photos (${reviews.length})`}
+              </h2>
+              <p className={`text-xs mt-0.5 ${t.mutedText}`}>
+                {isMounted && lang === "bn"
+                  ? `${product.name}-এর জন্য যাচাইকৃত ও অনুমোদিত রিভিউ`
+                  : `Verified & approved reviews specifically for ${product.name}`}
+              </p>
+            </div>
+
+            {reviews.length > 0 && (
+              <div
+                className={`inline-flex items-center gap-3 px-4 py-2.5 rounded-2xl ${t.surfaceAlt}`}
+              >
+                <span className={`text-2xl font-black ${t.titleText}`}>
+                  {avgRating}
+                </span>
+                <div className="text-xs">
+                  <div className="flex items-center gap-0.5 text-amber-400">
+                    {[1, 2, 3, 4, 5].map((starNum) => (
+                      <Star
+                        key={starNum}
+                        className={`w-3.5 h-3.5 ${
+                          Number(avgRating) >= starNum
+                            ? "fill-amber-400 text-amber-400"
+                            : "text-zinc-500"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className={t.mutedText}>
+                    {isMounted && lang === "bn"
+                      ? `${reviews.length}টি রিভিউ`
+                      : `${reviews.length} reviews`}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {reviews.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {[5, 4, 3, 2, 1].map((star) => (
+                <div
+                  key={star}
+                  className={`px-3 py-2 rounded-xl text-xs flex items-center justify-between ${t.surfaceAlt}`}
+                >
+                  <span className="font-bold text-amber-400">{star} ★</span>
+                  <span className={t.mutedText}>{ratingBreakdown[star] || 0}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <form onSubmit={handleReviewSubmit} className="space-y-3">
             <div className="grid sm:grid-cols-12 gap-2.5">
@@ -1257,39 +1371,111 @@ function ProductDetailsContent() {
                 />
               </label>
 
+              {revPhoto && (
+                <div
+                  className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-xl text-xs ${t.surfaceAlt}`}
+                >
+                  <img
+                    src={revPhoto}
+                    alt="Preview"
+                    className="w-8 h-8 rounded-lg object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setRevPhoto("")}
+                    className="text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                  >
+                    {isMounted && lang === "bn" ? "সরান" : "Remove"}
+                  </button>
+                </div>
+              )}
+
               {reviewNotice && (
                 <span className="text-xs text-emerald-500 font-semibold">
                   {reviewNotice}
+                </span>
+              )}
+              {reviewError && (
+                <span className="text-xs text-rose-500 font-semibold">
+                  {reviewError}
                 </span>
               )}
             </div>
           </form>
 
           {reviews.length === 0 ? (
-            <p className={`text-xs sm:text-sm ${t.mutedText}`}>
-              {isMounted && lang === "bn"
-                ? "এই প্রোডাক্টে এখনো কোনো অনুমোদিত রিভিউ নেই।"
-                : "No approved reviews for this product yet."}
-            </p>
+            <div
+              className={`rounded-2xl p-6 text-center space-y-1 ${t.surfaceAlt}`}
+            >
+              <p className={`text-sm font-bold ${t.titleText}`}>
+                {isMounted && lang === "bn"
+                  ? "এই প্রোডাক্টে এখনো কোনো অনুমোদিত রিভিউ নেই"
+                  : "No approved reviews for this product yet"}
+              </p>
+              <p className={`text-xs ${t.mutedText}`}>
+                {isMounted && lang === "bn"
+                  ? "প্রোডাক্টটি ব্যবহার করে থাকলে আপনার প্রথম রিভিউ ও ছবি শেয়ার করুন।"
+                  : "Bought this item? Share your experience and product photo above."}
+              </p>
+            </div>
           ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {reviews.map((r) => (
                 <div
                   key={r.id}
                   suppressHydrationWarning
-                  className={`p-4 rounded-2xl space-y-2 ${t.surfaceAlt}`}
+                  className={`p-4 rounded-2xl flex flex-col justify-between gap-3 ${t.surfaceAlt}`}
                 >
-                  <div className="flex items-center justify-between text-xs font-bold">
-                    <span className={t.titleText}>{r.name}</span>
-                    <span className="text-amber-400">{r.rating} ★</span>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-xs font-extrabold ${t.titleText}`}>
+                        {r.name}
+                      </span>
+                      <span className="text-xs font-bold text-amber-400 shrink-0">
+                        {"★".repeat(r.rating)}
+                        <span className="text-zinc-500">
+                          {"★".repeat(Math.max(0, 5 - r.rating))}
+                        </span>
+                      </span>
+                    </div>
+                    <p className={`text-xs leading-relaxed ${t.bodyText}`}>
+                      {r.comment}
+                    </p>
+                    <div className="flex items-center justify-between text-[11px] pt-0.5">
+                      <span className="text-emerald-500 font-semibold">
+                        {isMounted && lang === "bn"
+                          ? "যাচাইকৃত ক্রেতা"
+                          : "Verified Review"}
+                      </span>
+                      {r.createdAt && (
+                        <span className={t.mutedText}>
+                          {new Date(r.createdAt).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <p className={`text-xs ${t.bodyText}`}>{r.comment}</p>
+
                   {r.photo && (
-                    <img
-                      src={r.photo}
-                      alt={r.name}
-                      className="w-full h-36 object-cover rounded-xl"
-                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightboxImg({
+                          src: r.photo!,
+                          caption: `${r.name} • ${r.rating} ★`,
+                        })
+                      }
+                      className="group relative w-full h-40 rounded-xl overflow-hidden border border-zinc-700/40 p-2 flex items-center justify-center bg-zinc-950/20 cursor-pointer"
+                    >
+                      <img
+                        src={r.photo}
+                        alt={r.name}
+                        className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <span className="absolute bottom-2 right-2 bg-black/75 text-white text-[10px] font-bold px-2 py-1 rounded-full inline-flex items-center gap-1 opacity-90">
+                        <ZoomIn className="w-3 h-3" />
+                        {isMounted && lang === "bn" ? "বড় দেখুন" : "View"}
+                      </span>
+                    </button>
                   )}
                 </div>
               ))}
@@ -1297,6 +1483,37 @@ function ProductDetailsContent() {
           )}
         </div>
       </main>
+
+      {lightboxImg && (
+        <div
+          onClick={() => setLightboxImg(null)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-2xl w-full rounded-3xl bg-zinc-950 border border-zinc-800 p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between text-xs font-bold text-zinc-300 px-1">
+              <span>{lightboxImg.caption}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImg(null)}
+                aria-label="Close preview"
+                className="p-1.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-[75vh] flex items-center justify-center overflow-hidden rounded-2xl bg-zinc-900 p-3">
+              <img
+                src={lightboxImg.src}
+                alt={lightboxImg.caption}
+                className="max-h-[70vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
