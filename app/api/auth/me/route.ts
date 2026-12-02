@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import dbConnect from "@/lib/db"; // আপনার MongoDB connect হেল্পার পাথ
+import Staff from "@/models/Staff"; // আপনার Staff/User Mongoose মডেল পাথ
+
+export const dynamic = "force-dynamic";
 
 function verifySignedSessionToken(
   token: string | undefined,
@@ -50,16 +54,64 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: false, user: null }, { status: 401 });
   }
 
+  const normalizedEmail = payload.email.trim().toLowerCase();
+  const fallbackName =
+    typeof payload.name === "string" && payload.name.trim()
+      ? payload.name.trim()
+      : normalizedEmail.split("@")[0];
+  const avatar = typeof payload.avatar === "string" ? payload.avatar : "";
+  const provider =
+    typeof payload.provider === "string" ? payload.provider : "google";
+
+  let role = typeof payload.role === "string" ? payload.role : "Staff";
+  let isActive = true;
+  let allowedSections: string[] = [];
+
+  try {
+    await dbConnect();
+    const staffDoc = await Staff.findOne({ email: normalizedEmail })
+      .select("role isActive allowedSections")
+      .lean<{
+        role?: string;
+        isActive?: boolean;
+        allowedSections?: unknown;
+      } | null>();
+
+    if (staffDoc) {
+      if (typeof staffDoc.role === "string" && staffDoc.role.trim()) {
+        role = staffDoc.role.trim();
+      }
+      isActive = staffDoc.isActive !== false;
+      allowedSections =
+        isActive && Array.isArray(staffDoc.allowedSections)
+          ? staffDoc.allowedSections.filter(
+              (item): item is string => typeof item === "string"
+            )
+          : [];
+    }
+  } catch (error) {
+    console.error("GET /api/auth/me DB lookup failed:", error);
+    return NextResponse.json(
+      {
+        success: false,
+        user: null,
+        message: "Failed to load user permissions",
+      },
+      { status: 500 }
+    );
+  }
+
   return NextResponse.json({
     success: true,
     user: {
-      email: payload.email,
-      name:
-        typeof payload.name === "string" && payload.name.trim()
-          ? payload.name.trim()
-          : payload.email.split("@")[0],
-      avatar: typeof payload.avatar === "string" ? payload.avatar : "",
-      provider: typeof payload.provider === "string" ? payload.provider : "google",
+      email: normalizedEmail,
+      name: fallbackName,
+      avatar,
+      provider,
+      role,
+      isActive,
+      allowedSections,
     },
+    allowedSections,
   });
 }

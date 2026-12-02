@@ -5,6 +5,8 @@ import path from "path";
 import mongoose, { Schema, Model } from "mongoose";
 import { hasAdminAccess } from "@/app/lib/adminAuth";
 
+
+
 export type StaffPermissionKey =
   | "orders"
   | "courier"
@@ -65,6 +67,68 @@ function toPublicStaff(staff: StaffAccountRecord): PublicStaffAccount {
     ...rest,
     hasPassword: Boolean(_omit),
   } as PublicStaffAccount & { hasPassword: boolean };
+}
+
+function normalizePermissions(
+  raw?: Partial<Record<StaffPermissionKey, unknown>>
+): Record<StaffPermissionKey, boolean> {
+  return {
+    orders: Boolean(raw?.orders ?? true),
+    courier: Boolean(raw?.courier ?? true),
+    products: Boolean(raw?.products ?? true),
+    customers: Boolean(raw?.customers ?? false),
+    users: Boolean(raw?.users ?? false),
+    subscribers: Boolean(raw?.subscribers ?? false),
+    reviews: Boolean(raw?.reviews ?? true),
+    settings: Boolean(raw?.settings ?? false),
+  };
+}
+
+function normalizeStaffRecord(
+  raw: Partial<StaffAccountRecord> & { id?: unknown; email?: unknown }
+): StaffAccountRecord {
+  const nowIso = new Date().toISOString();
+  const id =
+    typeof raw.id === "string" && raw.id.trim()
+      ? raw.id.trim()
+      : `staff-${Date.now()}`;
+  const email =
+    typeof raw.email === "string" ? raw.email.trim().toLowerCase() : "";
+
+  return {
+    id,
+    name:
+      typeof raw.name === "string" && raw.name.trim()
+        ? raw.name.trim()
+        : "Store Staff",
+    email,
+    ...(typeof raw.phone === "string" && raw.phone.trim()
+      ? { phone: raw.phone.trim() }
+      : {}),
+    roleTitle:
+      typeof raw.roleTitle === "string" && raw.roleTitle.trim()
+        ? raw.roleTitle.trim()
+        : "Store Staff",
+    active: typeof raw.active === "boolean" ? raw.active : true,
+    ...(typeof raw.passwordHash === "string" && raw.passwordHash
+      ? { passwordHash: raw.passwordHash }
+      : {}),
+    ...(typeof raw.passwordUpdatedAt === "string" && raw.passwordUpdatedAt
+      ? { passwordUpdatedAt: raw.passwordUpdatedAt }
+      : {}),
+    ...(typeof raw.accessCode === "string" && raw.accessCode.trim()
+      ? { accessCode: raw.accessCode.trim() }
+      : {}),
+    createdAt:
+      typeof raw.createdAt === "string" && raw.createdAt.trim()
+        ? raw.createdAt.trim()
+        : nowIso,
+    lastActiveAt:
+      typeof raw.lastActiveAt === "string" && raw.lastActiveAt.trim()
+        ? raw.lastActiveAt.trim()
+        : nowIso,
+    permissions: normalizePermissions(raw.permissions),
+  };
 }
 
 const DEFAULT_STAFF_RECORDS: StaffAccountRecord[] = [
@@ -160,10 +224,12 @@ export async function readStaffsFromDisk(): Promise<StaffAccountRecord[]> {
       if (count === 0) {
         await StaffAccountModel.insertMany(DEFAULT_STAFF_RECORDS);
       }
-      const docs = await StaffAccountModel.find({}).lean<StaffAccountRecord[]>();
+      const docs = await StaffAccountModel.find({})
+        .lean<StaffAccountRecord[]>();
       if (Array.isArray(docs) && docs.length > 0) {
-        memoryStore.staffs = docs;
-        return docs;
+        const normalizedDocs = docs.map((doc) => normalizeStaffRecord(doc));
+        memoryStore.staffs = normalizedDocs;
+        return normalizedDocs;
       }
     } catch (err) {
       console.warn("Staffs MongoDB read fallback:", err);
@@ -174,30 +240,38 @@ export async function readStaffsFromDisk(): Promise<StaffAccountRecord[]> {
     const raw = await fs.readFile(STAFFS_FILE, "utf8");
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      memoryStore.staffs = parsed;
-      return parsed;
+      const normalizedFile = parsed.map((item) => normalizeStaffRecord(item));
+      memoryStore.staffs = normalizedFile;
+      return normalizedFile;
     }
   } catch {
     // Fallback to memory store
   }
-  return memoryStore.staffs;
+
+  const normalizedMemory = memoryStore.staffs.map((item) =>
+    normalizeStaffRecord(item)
+  );
+  memoryStore.staffs = normalizedMemory;
+  return normalizedMemory;
 }
 
-async function writeStaffsToDisk(staffs: StaffAccountRecord[]): Promise<void> {
-  memoryStore.staffs = staffs;
+export async function writeStaffsToDisk(
+  staffs: StaffAccountRecord[]
+): Promise<void> {
+  const normalizedList = staffs.map((s) => normalizeStaffRecord(s));
+  memoryStore.staffs = normalizedList;
 
   if (await ensureMongoConnected()) {
     try {
-      const ids = staffs.map((s) => s.id);
+      const ids = normalizedList.map((s) => s.id);
       await StaffAccountModel.deleteMany({ id: { $nin: ids } });
-      for (const staff of staffs) {
+      for (const staff of normalizedList) {
         await StaffAccountModel.updateOne(
           { id: staff.id },
           { $set: staff },
           { upsert: true }
         );
       }
-      return;
     } catch (err) {
       console.warn("Staffs MongoDB write fallback:", err);
     }
@@ -213,21 +287,6 @@ async function writeStaffsToDisk(staffs: StaffAccountRecord[]): Promise<void> {
   } catch (err) {
     console.warn("Staffs disk write fallback to memory:", err);
   }
-}
-
-function normalizePermissions(
-  raw?: Partial<Record<StaffPermissionKey, unknown>>
-): Record<StaffPermissionKey, boolean> {
-  return {
-    orders: Boolean(raw?.orders ?? true),
-    courier: Boolean(raw?.courier ?? true),
-    products: Boolean(raw?.products ?? true),
-    customers: Boolean(raw?.customers ?? false),
-    users: Boolean(raw?.users ?? false),
-    subscribers: Boolean(raw?.subscribers ?? false),
-    reviews: Boolean(raw?.reviews ?? true),
-    settings: Boolean(raw?.settings ?? false),
-  };
 }
 
 export async function GET(req: NextRequest) {

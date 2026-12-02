@@ -12,10 +12,14 @@ export interface AdminSessionPayload {
 }
 
 export const ADMIN_SESSION_COOKIE = "maveron_admin_session";
+export const STAFF_SESSION_COOKIE = "maveron_staff_session";
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function getSigningSecret(): string {
-  return process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_PASSWORD || "";
+  const envSecret =
+    process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_PASSWORD || "";
+  if (envSecret.trim()) return envSecret.trim();
+  return "maveron-local-dev-session-secret";
 }
 
 export function createAdminSessionToken(
@@ -71,7 +75,7 @@ export function verifyAdminSessionToken(
 
   const sigBuf = Buffer.from(sigB64, "utf8");
   const expectedBuf = Buffer.from(expectedSig, "utf8");
-  if (sigBuf.length !== expectedBuf.length) return false as unknown as null;
+  if (sigBuf.length !== expectedBuf.length) return null;
   if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
 
   try {
@@ -106,16 +110,42 @@ export function verifyAdminSessionToken(
   }
 }
 
-export function getAdminSession(req: NextRequest): AdminSessionPayload | null {
-  const cookieToken = req.cookies.get(ADMIN_SESSION_COOKIE)?.value;
-  const fromCookie = verifyAdminSessionToken(cookieToken);
-  if (fromCookie) return fromCookie;
+export function getAdminSession(
+  req: NextRequest,
+  preferredRoles: AdminSessionRole[] = ["admin", "staff"]
+): AdminSessionPayload | null {
+  const adminCookieToken = req.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+  const staffCookieToken = req.cookies.get(STAFF_SESSION_COOKIE)?.value;
+
+  const fromAdminCookie = verifyAdminSessionToken(adminCookieToken);
+  const fromStaffCookie = verifyAdminSessionToken(staffCookieToken);
+
+  if (preferredRoles.length === 1 && preferredRoles[0] === "admin") {
+    if (fromAdminCookie?.role === "admin") return fromAdminCookie;
+    if (fromStaffCookie?.role === "admin") return fromStaffCookie;
+    return null;
+  }
+
+  if (preferredRoles.length === 1 && preferredRoles[0] === "staff") {
+    if (fromStaffCookie?.role === "staff") return fromStaffCookie;
+    if (fromAdminCookie?.role === "staff") return fromAdminCookie;
+    return null;
+  }
+
+  if (fromAdminCookie && preferredRoles.includes(fromAdminCookie.role)) {
+    return fromAdminCookie;
+  }
+  if (fromStaffCookie && preferredRoles.includes(fromStaffCookie.role)) {
+    return fromStaffCookie;
+  }
 
   const authHeader = req.headers.get("authorization") || "";
   if (authHeader.startsWith("Bearer ")) {
     const bearerToken = authHeader.slice(7).trim();
     const fromBearer = verifyAdminSessionToken(bearerToken);
-    if (fromBearer) return fromBearer;
+    if (fromBearer && preferredRoles.includes(fromBearer.role)) {
+      return fromBearer;
+    }
   }
 
   return null;
@@ -125,7 +155,7 @@ export function hasAdminAccess(
   req: NextRequest,
   allowedRoles: AdminSessionRole[] = ["admin", "staff"]
 ): boolean {
-  const session = getAdminSession(req);
+  const session = getAdminSession(req, allowedRoles);
   if (!session) return false;
   return allowedRoles.includes(session.role);
 }

@@ -17,6 +17,7 @@ import {
   Moon,
   CheckCircle2,
   Search,
+  Trash2,
 } from "lucide-react";
 
 type StaffPermissionKey =
@@ -67,6 +68,17 @@ const STAFF_PERMISSION_LABELS: { key: StaffPermissionKey; label: string }[] = [
   { key: "settings", label: "Settings" },
 ];
 
+const DEFAULT_PERMISSIONS: Record<StaffPermissionKey, boolean> = {
+  orders: true,
+  courier: true,
+  products: true,
+  customers: false,
+  users: false,
+  subscribers: false,
+  reviews: true,
+  settings: false,
+};
+
 const DEFAULT_STAFFS: StaffAccountItem[] = [
   {
     id: "staff-default-1",
@@ -76,18 +88,48 @@ const DEFAULT_STAFFS: StaffAccountItem[] = [
     active: true,
     hasPassword: true,
     lastActiveAt: new Date().toISOString(),
-    permissions: {
-      orders: true,
-      courier: true,
-      products: true,
-      customers: false,
-      users: false,
-      subscribers: false,
-      reviews: true,
-      settings: false,
-    },
+    permissions: { ...DEFAULT_PERMISSIONS },
   },
 ];
+
+function normalizePermissions(
+  raw?: Partial<Record<StaffPermissionKey, unknown>>
+): Record<StaffPermissionKey, boolean> {
+  return {
+    orders: Boolean(raw?.orders ?? DEFAULT_PERMISSIONS.orders),
+    courier: Boolean(raw?.courier ?? DEFAULT_PERMISSIONS.courier),
+    products: Boolean(raw?.products ?? DEFAULT_PERMISSIONS.products),
+    customers: Boolean(raw?.customers ?? DEFAULT_PERMISSIONS.customers),
+    users: Boolean(raw?.users ?? DEFAULT_PERMISSIONS.users),
+    subscribers: Boolean(raw?.subscribers ?? DEFAULT_PERMISSIONS.subscribers),
+    reviews: Boolean(raw?.reviews ?? DEFAULT_PERMISSIONS.reviews),
+    settings: Boolean(raw?.settings ?? DEFAULT_PERMISSIONS.settings),
+  };
+}
+
+function normalizeStaffList(rawList: unknown[]): StaffAccountItem[] {
+  return rawList
+    .filter((item): item is Record<string, unknown> =>
+      Boolean(item && typeof item === "object")
+    )
+    .map((item, idx) => ({
+      id: String(item.id || `staff-${idx + 1}`),
+      name: String(item.name || "Staff Member"),
+      email: String(item.email || "").trim().toLowerCase(),
+      roleTitle: String(item.roleTitle || "Store Staff"),
+      active: item.active !== false,
+      hasPassword: item.hasPassword !== false,
+      passwordUpdatedAt:
+        typeof item.passwordUpdatedAt === "string"
+          ? item.passwordUpdatedAt
+          : undefined,
+      lastActiveAt:
+        typeof item.lastActiveAt === "string" ? item.lastActiveAt : undefined,
+      permissions: normalizePermissions(
+        item.permissions as Partial<Record<StaffPermissionKey, unknown>>
+      ),
+    }));
+}
 
 async function safeParseJson(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text();
@@ -127,6 +169,7 @@ export default function AdminStaffPage() {
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -146,7 +189,11 @@ export default function AdminStaffPage() {
   const [passwordInputs, setPasswordInputs] = useState<Record<string, string>>(
     {}
   );
+  const [visibleRowPassIds, setVisibleRowPassIds] = useState<
+    Record<string, boolean>
+  >({});
   const [savingPasswordId, setSavingPasswordId] = useState<string | null>(null);
+  const [deletingStaffId, setDeletingStaffId] = useState<string | null>(null);
 
   // Self Password Change (for logged-in staff)
   const [currentPasswordInput, setCurrentPasswordInput] = useState("");
@@ -158,6 +205,22 @@ export default function AdminStaffPage() {
     window.setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? null : prev));
     }, 2800);
+  }, []);
+
+  const persistStaffsLocal = useCallback((list: StaffAccountItem[]) => {
+    try {
+      localStorage.setItem(STAFFS_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const persistLogsLocal = useCallback((list: StaffActivityLogItem[]) => {
+    try {
+      localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(list));
+    } catch {
+      // ignore
+    }
   }, []);
 
   const recordAudit = useCallback(
@@ -172,11 +235,7 @@ export default function AdminStaffPage() {
       };
       setLogs((prev) => {
         const next = [entry, ...prev].slice(0, 120);
-        try {
-          localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
+        persistLogsLocal(next);
         return next;
       });
       void fetch("/api/activity", {
@@ -186,7 +245,7 @@ export default function AdminStaffPage() {
         body: JSON.stringify(entry),
       }).catch(() => {});
     },
-    [sessionName, sessionRole]
+    [persistLogsLocal, sessionName, sessionRole]
   );
 
   const loadStaffData = useCallback(async () => {
@@ -195,7 +254,7 @@ export default function AdminStaffPage() {
       if (rawLocal) {
         const parsed = JSON.parse(rawLocal);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setStaffs(parsed as StaffAccountItem[]);
+          setStaffs(normalizeStaffList(parsed));
         }
       }
       const rawLogs = localStorage.getItem(ACTIVITY_STORAGE_KEY);
@@ -224,14 +283,10 @@ export default function AdminStaffPage() {
       if (stRes.ok) {
         const stData = await safeParseJson(stRes);
         if (stData.success && Array.isArray(stData.staffs)) {
-          setStaffs(stData.staffs as StaffAccountItem[]);
-          try {
-            localStorage.setItem(
-              STAFFS_STORAGE_KEY,
-              JSON.stringify(stData.staffs)
-            );
-          } catch {
-            // ignore
+          const normalized = normalizeStaffList(stData.staffs);
+          if (normalized.length > 0) {
+            setStaffs(normalized);
+            persistStaffsLocal(normalized);
           }
         }
       }
@@ -239,18 +294,28 @@ export default function AdminStaffPage() {
       if (actRes.ok) {
         const actData = await safeParseJson(actRes);
         if (actData.success && Array.isArray(actData.logs)) {
-          setLogs(actData.logs as StaffActivityLogItem[]);
+          const nextLogs = actData.logs as StaffActivityLogItem[];
+          setLogs(nextLogs);
+          persistLogsLocal(nextLogs);
         }
       }
     } catch {
       // ignore
     }
-  }, []);
+  }, [persistLogsLocal, persistStaffsLocal]);
 
   useEffect(() => {
     let authed = false;
     try {
       authed = sessionStorage.getItem("admin_authed") === "true";
+      const savedRole = sessionStorage.getItem("admin_session_role");
+      const savedEmail = sessionStorage.getItem("admin_session_email");
+      const savedName = sessionStorage.getItem("admin_session_name");
+      if (savedRole === "admin" || savedRole === "staff") {
+        setSessionRole(savedRole);
+      }
+      if (savedEmail) setSessionEmail(savedEmail);
+      if (savedName) setSessionName(savedName);
     } catch {
       authed = false;
     }
@@ -305,6 +370,9 @@ export default function AdminStaffPage() {
 
       try {
         sessionStorage.setItem("admin_authed", "true");
+        sessionStorage.setItem("admin_session_role", role);
+        sessionStorage.setItem("admin_session_email", email);
+        sessionStorage.setItem("admin_session_name", name);
       } catch {
         // ignore
       }
@@ -337,6 +405,9 @@ export default function AdminStaffPage() {
     }
     try {
       sessionStorage.removeItem("admin_authed");
+      sessionStorage.removeItem("admin_session_role");
+      sessionStorage.removeItem("admin_session_email");
+      sessionStorage.removeItem("admin_session_name");
     } catch {
       // ignore
     }
@@ -357,23 +428,17 @@ export default function AdminStaffPage() {
 
     setCreatingStaff(true);
     try {
-      const payload = {
+      const payload: StaffAccountItem & { password: string } = {
         id: `staff-${Date.now()}`,
         name: newName.trim(),
         email: cleanEmail,
         roleTitle: newRoleTitle.trim() || "Store Staff",
         password: newPassword,
         active: true,
-        permissions: {
-          orders: true,
-          courier: true,
-          products: true,
-          customers: false,
-          users: false,
-          subscribers: false,
-          reviews: true,
-          settings: false,
-        },
+        hasPassword: true,
+        passwordUpdatedAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
+        permissions: { ...DEFAULT_PERMISSIONS },
       };
 
       const res = await fetch("/api/staffs", {
@@ -389,30 +454,14 @@ export default function AdminStaffPage() {
       }
 
       if (Array.isArray(data.staffs) && data.staffs.length > 0) {
-        setStaffs(data.staffs as StaffAccountItem[]);
-        try {
-          localStorage.setItem(
-            STAFFS_STORAGE_KEY,
-            JSON.stringify(data.staffs)
-          );
-        } catch {
-          // ignore
-        }
+        const normalized = normalizeStaffList(data.staffs);
+        setStaffs(normalized);
+        persistStaffsLocal(normalized);
       } else {
         setStaffs((prev) => {
-          const next = [
-            {
-              ...payload,
-              hasPassword: true,
-              passwordUpdatedAt: new Date().toISOString(),
-            },
-            ...prev,
-          ];
-          try {
-            localStorage.setItem(STAFFS_STORAGE_KEY, JSON.stringify(next));
-          } catch {
-            // ignore
-          }
+          const { password: _omit, ...safeItem } = payload;
+          const next = [safeItem, ...prev];
+          persistStaffsLocal(next);
           return next;
         });
       }
@@ -457,18 +506,12 @@ export default function AdminStaffPage() {
       }
 
       if (Array.isArray(data.staffs) && data.staffs.length > 0) {
-        setStaffs(data.staffs as StaffAccountItem[]);
-        try {
-          localStorage.setItem(
-            STAFFS_STORAGE_KEY,
-            JSON.stringify(data.staffs)
-          );
-        } catch {
-          // ignore
-        }
+        const normalized = normalizeStaffList(data.staffs);
+        setStaffs(normalized);
+        persistStaffsLocal(normalized);
       } else {
-        setStaffs((prev) =>
-          prev.map((s) =>
+        setStaffs((prev) => {
+          const next = prev.map((s) =>
             s.id === staffItem.id
               ? {
                   ...s,
@@ -476,8 +519,10 @@ export default function AdminStaffPage() {
                   passwordUpdatedAt: new Date().toISOString(),
                 }
               : s
-          )
-        );
+          );
+          persistStaffsLocal(next);
+          return next;
+        });
       }
 
       setPasswordInputs((prev) => ({ ...prev, [staffItem.id]: "" }));
@@ -541,11 +586,13 @@ export default function AdminStaffPage() {
       [permKey]: !target.permissions[permKey],
     };
 
-    setStaffs((prev) =>
-      prev.map((s) =>
+    setStaffs((prev) => {
+      const next = prev.map((s) =>
         s.id === staffId ? { ...s, permissions: updatedPermissions } : s
-      )
-    );
+      );
+      persistStaffsLocal(next);
+      return next;
+    });
 
     try {
       const res = await fetch("/api/staffs", {
@@ -559,7 +606,9 @@ export default function AdminStaffPage() {
       });
       const data = await safeParseJson(res);
       if (res.ok && data.success && Array.isArray(data.staffs)) {
-        setStaffs(data.staffs as StaffAccountItem[]);
+        const normalized = normalizeStaffList(data.staffs);
+        setStaffs(normalized);
+        persistStaffsLocal(normalized);
       }
     } catch {
       // ignore
@@ -573,18 +622,26 @@ export default function AdminStaffPage() {
 
   const handleToggleActive = async (staffItem: StaffAccountItem) => {
     const nextActive = !staffItem.active;
-    setStaffs((prev) =>
-      prev.map((s) =>
+    setStaffs((prev) => {
+      const next = prev.map((s) =>
         s.id === staffItem.id ? { ...s, active: nextActive } : s
-      )
-    );
+      );
+      persistStaffsLocal(next);
+      return next;
+    });
     try {
-      await fetch("/api/staffs", {
+      const res = await fetch("/api/staffs", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
         body: JSON.stringify({ id: staffItem.id, active: nextActive }),
       });
+      const data = await safeParseJson(res);
+      if (res.ok && data.success && Array.isArray(data.staffs)) {
+        const normalized = normalizeStaffList(data.staffs);
+        setStaffs(normalized);
+        persistStaffsLocal(normalized);
+      }
     } catch {
       // ignore
     }
@@ -596,6 +653,46 @@ export default function AdminStaffPage() {
     showToast(
       `${staffItem.name} এখন ${nextActive ? "Active" : "Suspended"}`
     );
+  };
+
+  const handleDeleteStaff = async (staffItem: StaffAccountItem) => {
+    const confirmed = window.confirm(
+      `"${staffItem.name}" (${staffItem.email}) স্টাফ অ্যাকাউন্টটি ডিলিট করতে চান?`
+    );
+    if (!confirmed) return;
+
+    setDeletingStaffId(staffItem.id);
+    try {
+      const res = await fetch(
+        `/api/staffs?id=${encodeURIComponent(
+          staffItem.id
+        )}&email=${encodeURIComponent(staffItem.email)}`,
+        {
+          method: "DELETE",
+          credentials: "include",
+        }
+      );
+      const data = await safeParseJson(res);
+
+      if (Array.isArray(data.staffs)) {
+        const normalized = normalizeStaffList(data.staffs);
+        setStaffs(normalized);
+        persistStaffsLocal(normalized);
+      } else {
+        setStaffs((prev) => {
+          const next = prev.filter((s) => s.id !== staffItem.id);
+          persistStaffsLocal(next);
+          return next;
+        });
+      }
+
+      recordAudit(`Removed staff account "${staffItem.name}" (${staffItem.email})`);
+      showToast(`${staffItem.name} রিমুভ করা হয়েছে`);
+    } catch {
+      showToast("স্টাফ রিমুভ করতে সমস্যা হয়েছে");
+    } finally {
+      setDeletingStaffId(null);
+    }
   };
 
   const filteredStaffs = useMemo(() => {
@@ -782,7 +879,9 @@ export default function AdminStaffPage() {
             Admin
           </Link>
           <div className="truncate">
-            <h1 className={`text-base sm:text-lg font-bold truncate ${ui.heading}`}>
+            <h1
+              className={`text-base sm:text-lg font-bold truncate ${ui.heading}`}
+            >
               {BRAND_NAME} Staff Management &amp; Passwords
             </h1>
           </div>
@@ -855,15 +954,28 @@ export default function AdminStaffPage() {
               className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.input}`}
             />
 
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="Login Password (min 6 chars) *"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.input}`}
-            />
+            <div className="relative">
+              <input
+                type={showNewPass ? "text" : "password"}
+                required
+                minLength={6}
+                placeholder="Login Password (min 6 chars) *"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className={`w-full border rounded-xl px-3.5 py-2 pr-10 text-sm outline-none ${ui.input}`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPass((v) => !v)}
+                className={`absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer ${ui.muted}`}
+              >
+                {showNewPass ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
 
             <input
               type="text"
@@ -917,6 +1029,8 @@ export default function AdminStaffPage() {
               {filteredStaffs.map((st) => {
                 const draftPass = passwordInputs[st.id] || "";
                 const isSavingThis = savingPasswordId === st.id;
+                const isDeletingThis = deletingStaffId === st.id;
+                const showRowPass = Boolean(visibleRowPassIds[st.id]);
 
                 return (
                   <div
@@ -958,13 +1072,24 @@ export default function AdminStaffPage() {
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleActive(st)}
-                        className={`px-3 py-1.5 rounded-xl border text-xs cursor-pointer self-start sm:self-auto ${ui.btnSec}`}
-                      >
-                        {st.active ? "Suspend" : "Activate"}
-                      </button>
+                      <div className="flex items-center gap-2 self-start sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleActive(st)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs cursor-pointer ${ui.btnSec}`}
+                        >
+                          {st.active ? "Suspend" : "Activate"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDeletingThis}
+                          onClick={() => void handleDeleteStaff(st)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-800/60 bg-rose-950/50 text-rose-300 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          title="Delete staff"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     {/* Change Password Row */}
@@ -975,19 +1100,37 @@ export default function AdminStaffPage() {
                         <KeyRound className="w-3.5 h-3.5" />
                         Change Password:
                       </span>
-                      <input
-                        type="password"
-                        minLength={6}
-                        placeholder="New password (min 6 chars)"
-                        value={draftPass}
-                        onChange={(e) =>
-                          setPasswordInputs((prev) => ({
-                            ...prev,
-                            [st.id]: e.target.value,
-                          }))
-                        }
-                        className={`flex-1 border rounded-xl px-3 py-1.5 text-xs outline-none ${ui.input}`}
-                      />
+                      <div className="relative flex-1">
+                        <input
+                          type={showRowPass ? "text" : "password"}
+                          minLength={6}
+                          placeholder="New password (min 6 chars)"
+                          value={draftPass}
+                          onChange={(e) =>
+                            setPasswordInputs((prev) => ({
+                              ...prev,
+                              [st.id]: e.target.value,
+                            }))
+                          }
+                          className={`w-full border rounded-xl px-3 py-1.5 pr-9 text-xs outline-none ${ui.input}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleRowPassIds((prev) => ({
+                              ...prev,
+                              [st.id]: !prev[st.id],
+                            }))
+                          }
+                          className={`absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer ${ui.muted}`}
+                        >
+                          {showRowPass ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
                       <button
                         type="button"
                         disabled={isSavingThis}
@@ -1033,7 +1176,9 @@ export default function AdminStaffPage() {
           onSubmit={handleSelfPasswordChange}
           className={`border rounded-2xl p-5 space-y-3 max-w-2xl ${ui.card}`}
         >
-          <h3 className={`text-base font-bold flex items-center gap-2 ${ui.heading}`}>
+          <h3
+            className={`text-base font-bold flex items-center gap-2 ${ui.heading}`}
+          >
             <KeyRound className="w-4 h-4" />
             Change My Password ({sessionEmail || sessionName})
           </h3>
@@ -1066,7 +1211,9 @@ export default function AdminStaffPage() {
 
         {/* Audit Logs */}
         <div className={`border rounded-2xl p-5 space-y-3 ${ui.card}`}>
-          <h3 className={`text-base font-bold flex items-center gap-2 ${ui.heading}`}>
+          <h3
+            className={`text-base font-bold flex items-center gap-2 ${ui.heading}`}
+          >
             <Activity className="w-4 h-4" />
             Staff &amp; Password Audit Trail ({logs.length})
           </h3>
