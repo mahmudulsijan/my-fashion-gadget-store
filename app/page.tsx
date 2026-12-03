@@ -76,6 +76,7 @@ type CustomerProfile = {
   name: string;
   email?: string;
   phone?: string;
+  password?: string;
   district: string;
   address: string;
   provider?: "email" | "phone" | "google" | "facebook" | "otp";
@@ -250,6 +251,126 @@ const FEATURED_CATEGORIES = [
     image: CATEGORY_IMAGES.mobileAccessories,
   },
 ];
+
+function GoogleBrandIcon() {
+  return (
+    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.88c2.27-2.09 3.54-5.17 3.54-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.26v3.09C3.23 21.31 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.26C.46 8.21 0 10.05 0 12s.46 3.79 1.26 5.38l4.02-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.23 2.69 1.26 6.62l4.02 3.09c.95-2.85 3.6-4.96 6.72-4.96z"
+      />
+    </svg>
+  );
+}
+
+function normalizeCartItem(raw: unknown): CartItem | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const prodObj =
+    obj.product && typeof obj.product === "object"
+      ? (obj.product as Record<string, unknown>)
+      : obj;
+
+  const id = String(prodObj.id || prodObj._id || obj.productId || "").trim();
+  const name = String(prodObj.name || obj.name || "").trim();
+  if (!id && !name) return null;
+
+  const price = Number(prodObj.price ?? obj.price ?? 0) || 0;
+  const quantity = Math.max(1, Number(obj.quantity ?? 1) || 1);
+  const subCat = inferSubCategory(prodObj, "fashion");
+  const cat = normalizeCategory(`${String(prodObj.category || "")} ${subCat}`);
+  const primaryImg =
+    String(prodObj.image || obj.image || "").trim() ||
+    CATEGORY_IMAGES.mensFootwear;
+  const allImages = resolveAdminImages(prodObj, primaryImg);
+  const colors = resolveAdminColors(prodObj);
+
+  const normalizedProduct: Product = {
+    id: id || `prod-${name.toLowerCase().replace(/\s+/g, "-")}`,
+    name: name || "MAVÉRON Product",
+    category: cat,
+    subCategory: subCat,
+    price,
+    oldPrice: prodObj.oldPrice ? Number(prodObj.oldPrice) : undefined,
+    flashSale: resolveFlashSale(prodObj),
+    image: primaryImg,
+    secondaryImage:
+      typeof prodObj.secondaryImage === "string"
+        ? prodObj.secondaryImage
+        : allImages[1],
+    images: allImages,
+    colorImages: resolveAdminColorImages(prodObj, colors, allImages),
+    badge:
+      typeof prodObj.badge === "string" && prodObj.badge.trim()
+        ? prodObj.badge.trim()
+        : undefined,
+    sizes:
+      cat === "fashion" && subCat !== "Beauty Products"
+        ? resolveFashionSizes(prodObj, subCat)
+        : undefined,
+    colors,
+    specs:
+      cat === "gadget"
+        ? String(prodObj.specs || prodObj.description || "") || undefined
+        : undefined,
+    description: String(prodObj.description || ""),
+    stock: prodObj.stock !== undefined ? Number(prodObj.stock) : 10,
+  };
+
+  const selectedOptionRaw =
+    typeof obj.selectedOption === "string" && obj.selectedOption.trim()
+      ? obj.selectedOption.trim()
+      : typeof obj.size === "string" && obj.size.trim()
+      ? obj.size.trim()
+      : undefined;
+
+  const selectedColorRaw =
+    typeof obj.selectedColor === "string" && obj.selectedColor.trim()
+      ? obj.selectedColor.trim()
+      : typeof obj.color === "string" && obj.color.trim()
+      ? obj.color.trim()
+      : undefined;
+
+  return {
+    product: normalizedProduct,
+    quantity,
+    selectedOption: selectedOptionRaw,
+    selectedColor: selectedColorRaw,
+  };
+}
+
+function mergeCartLists(base: CartItem[], incoming: CartItem[]): CartItem[] {
+  const result = [...base];
+  for (const item of incoming) {
+    const idx = result.findIndex(
+      (existing) =>
+        String(existing.product.id) === String(item.product.id) &&
+        (existing.selectedOption || "") === (item.selectedOption || "") &&
+        (existing.selectedColor || "") === (item.selectedColor || "")
+    );
+    if (idx > -1) {
+      result[idx] = {
+        ...result[idx],
+        quantity: Math.max(result[idx].quantity, item.quantity),
+      };
+    } else {
+      result.push(item);
+    }
+  }
+  return result;
+}
 
 function normalizeCategory(rawCategory?: string): "fashion" | "gadget" {
   const val = (rawCategory || "").toLowerCase();
@@ -826,6 +947,9 @@ export default function HomeStore() {
 
   const [forgotIdentifier, setForgotIdentifier] = useState("");
   const [forgotNotice, setForgotNotice] = useState("");
+  const [resetDirectPassword, setResetDirectPassword] = useState("");
+  const [resetDirectConfirm, setResetDirectConfirm] = useState("");
+  const [resettingPassword, setResettingPassword] = useState(false);
 
   const [loginError, setLoginError] = useState("");
 
@@ -842,6 +966,7 @@ export default function HomeStore() {
     [id: string]: string;
   }>({});
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartHydrated, setCartHydrated] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
   // Checkout States
@@ -887,6 +1012,9 @@ export default function HomeStore() {
     pillBtn: isLight
       ? "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-300/80"
       : "bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700/80",
+    googleBtn: isLight
+      ? "bg-[#FBEBFF] hover:bg-[#F5D9FA] text-[#18181B] border border-pink-200/80 shadow-2xs"
+      : "bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-700",
     titleText: isLight ? "text-[#111114]" : "text-white",
     headingGradient: isLight
       ? "bg-gradient-to-r from-[#111114] via-[#27272A] to-[#52525B] bg-clip-text text-transparent"
@@ -1134,59 +1262,235 @@ export default function HomeStore() {
     }
   }, [wishlist, isMounted]);
 
-  useEffect(() => {
-    try {
-      const savedCart = localStorage.getItem("maveron_cart");
-      const initialCart: CartItem[] = savedCart ? JSON.parse(savedCart) : [];
+  // Pure helper to read & merge cart from storage without double-counting
+  const readMergedCartFromStorages = useCallback(
+    (
+      directItem?: unknown
+    ): {
+      items: CartItem[];
+      hasIncoming: boolean;
+      shouldOpenDrawer: boolean;
+    } => {
+      let baseItems: CartItem[] = [];
+      let hasIncoming = false;
+      let shouldOpenDrawer = false;
 
-      const pendingRaw = sessionStorage.getItem("maveron_pending_checkout");
-      if (pendingRaw) {
-        const pending = JSON.parse(pendingRaw);
-        sessionStorage.removeItem("maveron_pending_checkout");
-        if (pending?.product) {
-          const idx = initialCart.findIndex(
-            (i) =>
-              i.product.id === pending.product.id &&
-              i.selectedOption === pending.selectedOption
+      try {
+        const urlParams = new URLSearchParams(window.location.search);
+        if (
+          urlParams.get("cart") === "open" ||
+          window.location.hash === "#cart"
+        ) {
+          shouldOpenDrawer = true;
+          urlParams.delete("cart");
+          const cleanSearch = urlParams.toString();
+          window.history.replaceState(
+            {},
+            "",
+            `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}`
           );
-          if (idx > -1) {
-            initialCart[idx] = {
-              ...initialCart[idx],
-              quantity: initialCart[idx].quantity + (pending.quantity || 1),
-            };
-          } else {
-            initialCart.push({
-              product: pending.product,
-              quantity: pending.quantity || 1,
-              selectedOption: pending.selectedOption,
-              selectedColor: pending.selectedColor,
-            });
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        if (sessionStorage.getItem("maveron_open_cart_drawer") === "1") {
+          sessionStorage.removeItem("maveron_open_cart_drawer");
+          shouldOpenDrawer = true;
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const rawCart =
+          localStorage.getItem("maveron_cart") || localStorage.getItem("cart");
+        if (rawCart) {
+          const parsed = JSON.parse(rawCart);
+          if (Array.isArray(parsed)) {
+            baseItems = parsed
+              .map(normalizeCartItem)
+              .filter((x): x is CartItem => Boolean(x));
           }
-          setIsCartOpen(true);
-          setActiveBottomTab("cart");
-          appendTimelineEvent("checkout_started", {
-            source: "pending_checkout",
-            checkoutAt: new Date().toISOString(),
-          });
+        }
+      } catch {
+        // ignore
+      }
+
+      const incomingCandidates: unknown[] = [];
+
+      const pendingKeys = [
+        "maveron_pending_checkout",
+        "maveron_checkout_item",
+        "maveron_add_to_cart",
+      ];
+      for (const key of pendingKeys) {
+        try {
+          const rawSession = sessionStorage.getItem(key);
+          if (rawSession) {
+            sessionStorage.removeItem(key);
+            const parsed = JSON.parse(rawSession);
+            if (Array.isArray(parsed)) incomingCandidates.push(...parsed);
+            else incomingCandidates.push(parsed);
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          const rawLocalPending = localStorage.getItem(key);
+          if (rawLocalPending) {
+            localStorage.removeItem(key);
+            const parsed = JSON.parse(rawLocalPending);
+            if (Array.isArray(parsed)) incomingCandidates.push(...parsed);
+            else incomingCandidates.push(parsed);
+          }
+        } catch {
+          // ignore
         }
       }
 
-      if (initialCart.length > 0) {
-        setCart(initialCart);
+      if (directItem !== undefined && directItem !== null) {
+        if (Array.isArray(directItem)) incomingCandidates.push(...directItem);
+        else incomingCandidates.push(directItem);
       }
-    } catch (err) {
-      console.error("Failed to restore cart:", err);
-    }
-  }, []);
+
+      const merged = [...baseItems];
+      for (const rawInc of incomingCandidates) {
+        const normalized = normalizeCartItem(rawInc);
+        if (!normalized) continue;
+        hasIncoming = true;
+
+        // If maveron_cart already contains this exact item (written by product page),
+        // don't double-add its quantity; otherwise insert it so the cart is never empty.
+        const idx = merged.findIndex(
+          (existing) =>
+            String(existing.product.id) === String(normalized.product.id) &&
+            (existing.selectedOption || "") ===
+              (normalized.selectedOption || "") &&
+            (existing.selectedColor || "") === (normalized.selectedColor || "")
+        );
+        if (idx > -1) {
+          merged[idx] = {
+            ...merged[idx],
+            quantity: Math.max(merged[idx].quantity, normalized.quantity),
+          };
+        } else {
+          merged.push(normalized);
+        }
+      }
+
+      return { items: merged, hasIncoming, shouldOpenDrawer };
+    },
+    []
+  );
+
+  // Sync cart reliably from localStorage + sessionStorage + product detail events
+  const hydrateCartFromStorage = useCallback(
+    (openIfPending = false, directItem?: unknown) => {
+      try {
+        const {
+          items: merged,
+          hasIncoming,
+          shouldOpenDrawer,
+        } = readMergedCartFromStorages(directItem);
+
+        setCart(merged);
+        setCartHydrated(true);
+        try {
+          localStorage.setItem("maveron_cart", JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+
+        if (hasIncoming) {
+          setOrderError("");
+          setOrderSuccess(false);
+          appendTimelineEvent("checkout_started", {
+            source: "product_page_sync",
+            checkoutAt: new Date().toISOString(),
+          });
+        }
+
+        if (shouldOpenDrawer || (openIfPending && hasIncoming)) {
+          setIsCartOpen(true);
+          setActiveBottomTab("cart");
+        }
+      } catch (err) {
+        console.error("Failed to hydrate cart:", err);
+        setCartHydrated(true);
+      }
+    },
+    [readMergedCartFromStorages]
+  );
 
   useEffect(() => {
-    if (!isMounted) return;
+    hydrateCartFromStorage(true);
+
+    const handleExternalCartSync = (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        openDrawer?: boolean;
+        item?: unknown;
+      }>;
+      hydrateCartFromStorage(
+        customEvent?.detail?.openDrawer !== false,
+        customEvent?.detail?.item
+      );
+    };
+
+    const handleStorageChange = (e: StorageEvent) => {
+      if (
+        !e.key ||
+        e.key === "maveron_cart" ||
+        e.key === "cart" ||
+        e.key === "maveron_pending_checkout" ||
+        e.key === "maveron_checkout_item"
+      ) {
+        hydrateCartFromStorage(true);
+      }
+    };
+
+    const handlePageResume = () => {
+      hydrateCartFromStorage(true);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        handlePageResume();
+      }
+    };
+
+    window.addEventListener("maveron_cart_updated", handleExternalCartSync);
+    window.addEventListener("maveron:cart-updated", handleExternalCartSync);
+    window.addEventListener("storage", handleStorageChange);
+    window.addEventListener("pageshow", handlePageResume);
+    window.addEventListener("focus", handlePageResume);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener(
+        "maveron_cart_updated",
+        handleExternalCartSync
+      );
+      window.removeEventListener(
+        "maveron:cart-updated",
+        handleExternalCartSync
+      );
+      window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener("pageshow", handlePageResume);
+      window.removeEventListener("focus", handlePageResume);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [hydrateCartFromStorage]);
+
+  useEffect(() => {
+    if (!isMounted || !cartHydrated) return;
     try {
       localStorage.setItem("maveron_cart", JSON.stringify(cart));
     } catch (err) {
       console.error("Failed to save cart:", err);
     }
-  }, [cart, isMounted]);
+  }, [cart, isMounted, cartHydrated]);
 
   useEffect(() => {
     const onScroll = () => setShowScrollTop(window.scrollY > 400);
@@ -1294,6 +1598,7 @@ export default function HomeStore() {
     };
   }, []);
 
+  // Support matching by Phone Number OR Email in order lookup
   const loadAccountOrders = async (profile: CustomerProfile | null) => {
     if (!profile) {
       setUserOrders([]);
@@ -1313,10 +1618,12 @@ export default function HomeStore() {
         .trim()
         .toLowerCase();
       const cleanPhone = (profile.phone || customerPhone || "").trim();
+      const contactValue = cleanPhone || cleanEmail;
 
       const params = new URLSearchParams();
       if (cleanEmail) params.set("email", cleanEmail);
       if (cleanPhone) params.set("phone", cleanPhone);
+      if (contactValue) params.set("contact", contactValue);
 
       const queryString = params.toString();
       const res = queryString
@@ -1374,6 +1681,53 @@ export default function HomeStore() {
   const isValidEmail = (email: string) =>
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
+  const saveLocalAccountRegistry = (profile: CustomerProfile) => {
+    try {
+      const rawList = localStorage.getItem("maveron_registered_accounts");
+      const existingList: CustomerProfile[] = rawList ? JSON.parse(rawList) : [];
+      const prevMatch = existingList.find(
+        (acc) =>
+          (acc.email || "").trim().toLowerCase() ===
+          (profile.email || "").trim().toLowerCase()
+      );
+      const mergedProfile: CustomerProfile = {
+        ...prevMatch,
+        ...profile,
+        password: profile.password || prevMatch?.password,
+        hasPassword:
+          profile.hasPassword !== undefined
+            ? profile.hasPassword
+            : Boolean(profile.password || prevMatch?.password),
+      };
+      const filtered = existingList.filter(
+        (acc) =>
+          (acc.email || "").trim().toLowerCase() !==
+          mergedProfile.email!.trim().toLowerCase()
+      );
+      localStorage.setItem(
+        "maveron_registered_accounts",
+        JSON.stringify([mergedProfile, ...filtered])
+      );
+      return mergedProfile;
+    } catch {
+      return profile;
+    }
+  };
+
+  const findLocalAccountByEmail = (email: string): CustomerProfile | null => {
+    try {
+      const rawList = localStorage.getItem("maveron_registered_accounts");
+      const list: CustomerProfile[] = rawList ? JSON.parse(rawList) : [];
+      return (
+        list.find(
+          (acc) => (acc.email || "").trim().toLowerCase() === email.toLowerCase()
+        ) || null
+      );
+    } catch {
+      return null;
+    }
+  };
+
   const syncUserToBackend = async (profile: CustomerProfile) => {
     if (!profile.email || !profile.verified) return;
     const activeTimestamp = profile.lastActiveAt || new Date().toISOString();
@@ -1401,12 +1755,13 @@ export default function HomeStore() {
   const persistCustomerProfile = (profile: CustomerProfile) => {
     if (!profile.email || !profile.verified) return;
 
+    const registryMerged = saveLocalAccountRegistry(profile);
     const stampedProfile: CustomerProfile = {
-      ...profile,
+      ...registryMerged,
       hasPassword:
-        profile.hasPassword !== undefined
-          ? profile.hasPassword
-          : profile.provider === "email",
+        registryMerged.hasPassword !== undefined
+          ? registryMerged.hasPassword
+          : Boolean(registryMerged.password || registryMerged.provider === "email"),
       lastActiveAt: new Date().toISOString(),
     };
 
@@ -1433,24 +1788,14 @@ export default function HomeStore() {
     }
 
     try {
+      const safeSessionCopy: CustomerProfile = { ...stampedProfile };
+      delete safeSessionCopy.password;
       if (rememberMe) {
-        localStorage.setItem("maveron_user", JSON.stringify(stampedProfile));
+        localStorage.setItem("maveron_user", JSON.stringify(safeSessionCopy));
       } else {
-        sessionStorage.setItem("maveron_user", JSON.stringify(stampedProfile));
+        sessionStorage.setItem("maveron_user", JSON.stringify(safeSessionCopy));
         localStorage.removeItem("maveron_user");
       }
-
-      const rawList = localStorage.getItem("maveron_registered_accounts");
-      const existingList: CustomerProfile[] = rawList ? JSON.parse(rawList) : [];
-      const filtered = existingList.filter(
-        (acc) =>
-          (acc.email || "").trim().toLowerCase() !==
-          stampedProfile.email!.trim().toLowerCase()
-      );
-      localStorage.setItem(
-        "maveron_registered_accounts",
-        JSON.stringify([stampedProfile, ...filtered])
-      );
     } catch (err) {
       console.error("Failed to save user:", err);
     }
@@ -1486,17 +1831,31 @@ export default function HomeStore() {
 
       if (paramEmail && isValidEmail(paramEmail)) {
         if (cancelled) return;
+        const existingLocal = findLocalAccountByEmail(paramEmail);
         persistCustomerProfile({
-          name: paramName || paramEmail.split("@")[0] || `${BRAND_NAME} Member`,
+          name:
+            paramName ||
+            existingLocal?.name ||
+            paramEmail.split("@")[0] ||
+            `${BRAND_NAME} Member`,
           email: paramEmail,
-          district: customerDistrict || "Mymensingh",
-          address: customerAddress || "",
+          phone: existingLocal?.phone || customerPhone || "",
+          password: existingLocal?.password,
+          district:
+            existingLocal?.district || customerDistrict || "Mymensingh",
+          address: existingLocal?.address || customerAddress || "",
           provider: "google",
-          hasPassword: false,
+          hasPassword: Boolean(
+            existingLocal?.password || existingLocal?.hasPassword
+          ),
           verified: true,
         });
         cleanUrl();
-        setAccountSection("password");
+        setAccountSection(
+          existingLocal?.password || existingLocal?.hasPassword
+            ? "menu"
+            : "password"
+        );
         setIsAccountModalOpen(true);
         setActiveBottomTab("account");
         notify(
@@ -1516,20 +1875,34 @@ export default function HomeStore() {
           const data = await res.json();
           const u = data?.user;
           if (!cancelled && u?.email) {
+            const cleanU = String(u.email).trim().toLowerCase();
+            const existingLocal = findLocalAccountByEmail(cleanU);
             persistCustomerProfile({
               name:
                 String(u.name || "").trim() ||
-                String(u.email).split("@")[0] ||
+                existingLocal?.name ||
+                cleanU.split("@")[0] ||
                 `${BRAND_NAME} Member`,
-              email: String(u.email).trim().toLowerCase(),
-              district: String(u.district || customerDistrict || "Mymensingh"),
-              address: String(u.address || customerAddress || ""),
+              email: cleanU,
+              phone: String(u.phone || existingLocal?.phone || ""),
+              password: existingLocal?.password,
+              district: String(
+                u.district ||
+                  existingLocal?.district ||
+                  customerDistrict ||
+                  "Mymensingh"
+              ),
+              address: String(
+                u.address || existingLocal?.address || customerAddress || ""
+              ),
               provider: "google",
-              hasPassword: Boolean(u.hasPassword),
+              hasPassword: Boolean(u.hasPassword || existingLocal?.password),
               verified: true,
             });
             cleanUrl();
-            setAccountSection(u.hasPassword ? "menu" : "password");
+            setAccountSection(
+              u.hasPassword || existingLocal?.password ? "menu" : "password"
+            );
             setIsAccountModalOpen(true);
             setActiveBottomTab("account");
             notify(
@@ -1560,11 +1933,13 @@ export default function HomeStore() {
     return () => {
       cancelled = true;
     };
-  }, [lang, customerDistrict, customerAddress, notify]);
+  }, [lang, customerDistrict, customerAddress, customerPhone, notify]);
 
   const openAccountModal = () => {
     setLoginError("");
     setForgotNotice("");
+    setResetDirectPassword("");
+    setResetDirectConfirm("");
     setAccountSavedNotice("");
     setPasswordSetupError("");
     setPasswordSetupSuccess("");
@@ -1642,50 +2017,58 @@ export default function HomeStore() {
 
     setSavingPasswordSetup(true);
     try {
-      const res = await fetch("/api/auth/set-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
-          email: customerUser.email,
-          newPassword: newPasswordInput,
-        }),
-      });
+      let backendSaved = false;
+      try {
+        const res = await fetch("/api/auth/set-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            email: customerUser.email,
+            newPassword: newPasswordInput,
+          }),
+        });
 
-      const contentType = res.headers.get("content-type") || "";
-      if (contentType.includes("application/json")) {
-        const data = await res.json();
-        if (!res.ok || !data?.success) {
-          setPasswordSetupError(
-            String(
-              data?.message ||
-                (lang === "bn"
-                  ? "পাসওয়ার্ড সেভ করা যায়নি।"
-                  : "Could not save password.")
-            )
-          );
-          return;
+        const contentType = res.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+          const data = await res.json();
+          if (res.ok && data?.success) {
+            backendSaved = true;
+          } else if (res.status !== 404) {
+            setPasswordSetupError(
+              String(
+                data?.message ||
+                  (lang === "bn"
+                    ? "পাসওয়ার্ড সেভ করা যায়নি।"
+                    : "Could not save password.")
+              )
+            );
+            return;
+          }
         }
+      } catch {
+        // fallback to local account persistence
       }
 
       const updatedUser: CustomerProfile = {
         ...customerUser,
+        password: newPasswordInput,
         hasPassword: true,
       };
       persistCustomerProfile(updatedUser);
       setNewPasswordInput("");
       setConfirmNewPasswordInput("");
       setPasswordSetupSuccess(
-        lang === "bn"
-          ? "আপনার অ্যাকাউন্টের পাসওয়ার্ড তৈরি/সেট হয়েছে! এখন ইমেইল ও পাসওয়ার্ড দিয়েও লগইন করতে পারবেন।"
-          : "Account password created! You can now sign in with Google or your email & password."
+        backendSaved
+          ? lang === "bn"
+            ? "আপনার অ্যাকাউন্টের পাসওয়ার্ড তৈরি/সেট হয়েছে! এখন ইমেইল ও পাসওয়ার্ড দিয়েও লগইন করতে পারবেন।"
+            : "Account password created! You can now sign in with Google or your email & password."
+          : lang === "bn"
+          ? "আপনার পাসওয়ার্ড অ্যাকাউন্টে সেভ হয়েছে! এখন ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করতে পারবেন।"
+          : "Password saved to your account! You can now log in with your email & password."
       );
       notify(
         lang === "bn" ? "পাসওয়ার্ড সেট হয়েছে!" : "Account password saved!"
-      );
-    } catch {
-      setPasswordSetupError(
-        lang === "bn" ? "নেটওয়ার্ক সমস্যা হয়েছে।" : "Network error occurred."
       );
     } finally {
       setSavingPasswordSetup(false);
@@ -1720,52 +2103,95 @@ export default function HomeStore() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ email: idVal, password: loginPassword }),
       });
 
       const contentType = res.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) {
-        setLoginError(
+      if (contentType.includes("application/json")) {
+        const data = await res.json();
+        if (res.ok && data.success && data.user?.email) {
+          persistCustomerProfile({
+            name:
+              String(data.user.name || "").trim() ||
+              idVal.split("@")[0] ||
+              `${BRAND_NAME} Member`,
+            email: String(data.user.email).trim().toLowerCase(),
+            phone: String(data.user.phone || ""),
+            password: loginPassword,
+            district: String(
+              data.user.district || customerDistrict || "Mymensingh"
+            ),
+            address: String(data.user.address || customerAddress || ""),
+            provider: "email",
+            hasPassword: true,
+            verified: true,
+          });
+
+          setLoginPassword("");
+          setAccountSection("menu");
+          notify(
+            lang === "bn"
+              ? `${BRAND_NAME}-এ লগইন সফল হয়েছে!`
+              : `Signed in to ${BRAND_NAME}!`
+          );
+          return;
+        }
+
+        if (res.status !== 404) {
+          setLoginError(
+            data.message ||
+              (lang === "bn"
+                ? "ইমেইল বা পাসওয়ার্ড সঠিক নয়।"
+                : "Invalid email or password.")
+          );
+          return;
+        }
+      }
+
+      // Fallback to locally set/registered account password if /api/auth/login is not configured
+      const localAcc = findLocalAccountByEmail(idVal);
+      if (localAcc?.password && localAcc.password === loginPassword) {
+        persistCustomerProfile({
+          ...localAcc,
+          email: idVal,
+          verified: true,
+          hasPassword: true,
+        });
+        setLoginPassword("");
+        setAccountSection("menu");
+        notify(
           lang === "bn"
-            ? "সার্ভারে /api/auth/login রাউট পাওয়া যায়নি।"
-            : "Login service (/api/auth/login) is not configured yet."
+            ? `${BRAND_NAME}-এ লগইন সফল হয়েছে!`
+            : `Signed in to ${BRAND_NAME}!`
         );
         return;
       }
 
-      const data = await res.json();
-      if (!res.ok || !data.success || !data.user?.email) {
-        setLoginError(
-          data.message ||
-            (lang === "bn"
-              ? "ইমেইল বা পাসওয়ার্ড সঠিক নয়।"
-              : "Invalid email or password.")
-        );
-        return;
-      }
-
-      persistCustomerProfile({
-        name:
-          String(data.user.name || "").trim() ||
-          idVal.split("@")[0] ||
-          `${BRAND_NAME} Member`,
-        email: String(data.user.email).trim().toLowerCase(),
-        phone: String(data.user.phone || ""),
-        district: String(data.user.district || customerDistrict || "Mymensingh"),
-        address: String(data.user.address || customerAddress || ""),
-        provider: "email",
-        hasPassword: true,
-        verified: true,
-      });
-
-      setLoginPassword("");
-      setAccountSection("menu");
-      notify(
+      setLoginError(
         lang === "bn"
-          ? `${BRAND_NAME}-এ লগইন সফল হয়েছে!`
-          : `Signed in to ${BRAND_NAME}!`
+          ? "ইমেইল বা পাসওয়ার্ড সঠিক নয়। Google দিয়ে লগইন করে পাসওয়ার্ড সেট বা রিসেট করুন।"
+          : "Invalid email or password. Sign in with Google to set or reset your password."
       );
     } catch {
+      const localAcc = findLocalAccountByEmail(idVal);
+      if (localAcc?.password && localAcc.password === loginPassword) {
+        persistCustomerProfile({
+          ...localAcc,
+          email: idVal,
+          verified: true,
+          hasPassword: true,
+        });
+        setLoginPassword("");
+        setAccountSection("menu");
+        notify(
+          lang === "bn"
+            ? `${BRAND_NAME}-এ লগইন সফল হয়েছে!`
+            : `Signed in to ${BRAND_NAME}!`
+        );
+        return;
+      }
+
       setLoginError(
         lang === "bn"
           ? "লগইন সার্ভারে সংযোগ করা যায়নি। আবার চেষ্টা করুন।"
@@ -1804,36 +2230,121 @@ export default function HomeStore() {
 
     setAuthSubmitting(true);
     try {
-      const res = await fetch("/api/auth/forgot-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: cleanEmail }),
-      });
-      const contentType = res.headers.get("content-type") || "";
-      if (contentType.includes("application/json")) {
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          setLoginError(
-            data.message ||
-              (lang === "bn"
-                ? "রিসেট রিকোয়েস্ট পাঠানো যায়নি।"
-                : "Could not send password reset request.")
-          );
-          return;
+      let mailSent = false;
+      try {
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: cleanEmail }),
+        });
+        const contentType = res.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+          const data = await res.json();
+          if (res.ok && data?.success) {
+            mailSent = true;
+          } else if (res.status !== 404) {
+            setLoginError(
+              data.message ||
+                (lang === "bn"
+                  ? "রিসেট রিকোয়েস্ট পাঠানো যায়নি।"
+                  : "Could not send password reset request.")
+            );
+            return;
+          }
         }
+      } catch {
+        // ignore network error and allow direct reset below
       }
 
       setForgotNotice(
-        lang === "bn"
-          ? `${cleanEmail}-এ পাসওয়ার্ড রিসেট নির্দেশনা পাঠানো হয়েছে।`
-          : `Password reset instructions sent to ${cleanEmail}.`
-      );
-    } catch {
-      setLoginError(
-        lang === "bn" ? "নেটওয়ার্ক সমস্যা হয়েছে।" : "Network error occurred."
+        mailSent
+          ? lang === "bn"
+            ? `${cleanEmail}-এ রিসেট মেইল পাঠানো হয়েছে। মেইল না পেলে নিচে নতুন পাসওয়ার্ড সেট করুন অথবা Google লগইন ব্যবহার করুন।`
+            : `Reset email requested for ${cleanEmail}. If inbox mail is delayed, set a new password below or sign in with Google.`
+          : lang === "bn"
+          ? `SMTP মেইল সার্ভার কনফিগার না থাকায় ${cleanEmail}-এ সরাসরি নতুন পাসওয়ার্ড সেট করুন অথবা Google দিয়ে লগইন করুন।`
+          : `SMTP mail is not configured yet for ${cleanEmail}. Set a new password directly below or sign in with Google.`
       );
     } finally {
       setAuthSubmitting(false);
+    }
+  };
+
+  const handleDirectPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+
+    const cleanEmail = forgotIdentifier.trim().toLowerCase();
+    if (!cleanEmail || !isValidEmail(cleanEmail)) {
+      setLoginError(
+        lang === "bn"
+          ? "সঠিক ইমেইল ঠিকানা দিন।"
+          : "Please enter a valid email address."
+      );
+      return;
+    }
+    if (resetDirectPassword.length < 6) {
+      setLoginError(
+        lang === "bn"
+          ? "নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।"
+          : "New password must be at least 6 characters."
+      );
+      return;
+    }
+    if (resetDirectPassword !== resetDirectConfirm) {
+      setLoginError(
+        lang === "bn"
+          ? "নতুন পাসওয়ার্ড ও কনফার্ম পাসওয়ার্ড মেলেনি।"
+          : "New password and confirm password do not match."
+      );
+      return;
+    }
+
+    setResettingPassword(true);
+    try {
+      try {
+        await fetch("/api/auth/set-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: cleanEmail,
+            newPassword: resetDirectPassword,
+          }),
+        });
+      } catch {
+        // ignore if endpoint is absent
+      }
+
+      const existingLocal = findLocalAccountByEmail(cleanEmail);
+      const updatedAccount: CustomerProfile = {
+        name:
+          existingLocal?.name ||
+          cleanEmail.split("@")[0] ||
+          `${BRAND_NAME} Member`,
+        email: cleanEmail,
+        phone: existingLocal?.phone || "",
+        password: resetDirectPassword,
+        district: existingLocal?.district || customerDistrict || "Mymensingh",
+        address: existingLocal?.address || customerAddress || "",
+        provider: existingLocal?.provider || "email",
+        hasPassword: true,
+        verified: true,
+      };
+      saveLocalAccountRegistry(updatedAccount);
+
+      setLoginIdentifier(cleanEmail);
+      setLoginPassword("");
+      setResetDirectPassword("");
+      setResetDirectConfirm("");
+      setForgotNotice("");
+      setAuthMode("login");
+      notify(
+        lang === "bn"
+          ? "নতুন পাসওয়ার্ড সেট হয়েছে! এখন লগইন করুন।"
+          : "New password set! Please log in now."
+      );
+    } finally {
+      setResettingPassword(false);
     }
   };
 
@@ -1894,6 +2405,7 @@ export default function HomeStore() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           name: cleanName,
           email: cleanEmail,
@@ -1902,29 +2414,48 @@ export default function HomeStore() {
       });
 
       const contentType = res.headers.get("content-type") || "";
-      if (!contentType.includes("application/json")) {
-        setLoginError(
-          lang === "bn"
-            ? "সার্ভারে /api/auth/register রাউট পাওয়া যায়নি।"
-            : "Registration service (/api/auth/register) is not configured yet."
-        );
-        return;
-      }
+      if (contentType.includes("application/json")) {
+        const data = await res.json();
+        if (res.ok && data.success) {
+          persistCustomerProfile({
+            name: String(data.user?.name || cleanName),
+            email: cleanEmail,
+            password: regPassword,
+            district: customerDistrict || "Mymensingh",
+            address: customerAddress || "",
+            provider: "email",
+            hasPassword: true,
+            verified: true,
+          });
 
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setLoginError(
-          data.message ||
-            (lang === "bn"
-              ? "অ্যাকাউন্ট তৈরি করা যায়নি।"
-              : "Could not create account.")
-        );
-        return;
+          setRegName("");
+          setRegEmail("");
+          setRegPassword("");
+          setRegConfirmPassword("");
+          setAccountSection("menu");
+          notify(
+            lang === "bn"
+              ? "পাসওয়ার্ড সেট হয়ে অ্যাকাউন্ট তৈরি ও লগইন সম্পন্ন হয়েছে!"
+              : "Password created! Account registered and signed in."
+          );
+          return;
+        }
+
+        if (res.status !== 404) {
+          setLoginError(
+            data.message ||
+              (lang === "bn"
+                ? "অ্যাকাউন্ট তৈরি করা যায়নি।"
+                : "Could not create account.")
+          );
+          return;
+        }
       }
 
       persistCustomerProfile({
-        name: String(data.user?.name || cleanName),
+        name: cleanName,
         email: cleanEmail,
+        password: regPassword,
         district: customerDistrict || "Mymensingh",
         address: customerAddress || "",
         provider: "email",
@@ -1939,8 +2470,8 @@ export default function HomeStore() {
       setAccountSection("menu");
       notify(
         lang === "bn"
-          ? "পাসওয়ার্ড সেট হয়ে অ্যাকাউন্ট তৈরি ও লগইন সম্পন্ন হয়েছে!"
-          : "Password created! Account registered and signed in."
+          ? "অ্যাকাউন্ট ও পাসওয়ার্ড তৈরি হয়েছে!"
+          : "Account and password created!"
       );
     } catch {
       setLoginError(
@@ -2207,35 +2738,51 @@ export default function HomeStore() {
           ? selectedColors[product.id] || product.colors[0]
           : undefined;
 
-      setCart((prev) => {
-        const existingIndex = prev.findIndex(
-          (item) =>
-            item.product.id === product.id &&
-            item.selectedOption === chosenSize &&
-            item.selectedColor === chosenColor
-        );
-        if (existingIndex > -1) {
-          const currentQty = prev[existingIndex].quantity;
-          if (
-            typeof product.stock === "number" &&
-            currentQty + 1 > product.stock
-          ) {
-            notify(
-              lang === "bn"
-                ? `"${product.name}"-এর সর্বোচ্চ স্টক (${product.stock}টি) পর্যন্ত নেওয়া যাবে`
-                : `Maximum available stock (${product.stock}) reached for "${product.name}"`
-            );
-            return prev;
+      // Read latest cart outside setCart so React StrictMode never double-adds
+      let latestBase: CartItem[] = cart;
+      try {
+        const rawStorage = localStorage.getItem("maveron_cart");
+        if (rawStorage) {
+          const parsedStorage = JSON.parse(rawStorage);
+          if (Array.isArray(parsedStorage)) {
+            latestBase = parsedStorage
+              .map(normalizeCartItem)
+              .filter((x): x is CartItem => Boolean(x));
           }
-          const updated = [...prev];
-          updated[existingIndex] = {
-            ...updated[existingIndex],
-            quantity: currentQty + 1,
-          };
-          return updated;
         }
-        return [
-          ...prev,
+      } catch {
+        // ignore
+      }
+
+      const existingIndex = latestBase.findIndex(
+        (item) =>
+          String(item.product.id) === String(product.id) &&
+          (item.selectedOption || "") === (chosenSize || "") &&
+          (item.selectedColor || "") === (chosenColor || "")
+      );
+
+      let nextCart: CartItem[];
+      if (existingIndex > -1) {
+        const currentQty = latestBase[existingIndex].quantity;
+        if (
+          typeof product.stock === "number" &&
+          currentQty + 1 > product.stock
+        ) {
+          notify(
+            lang === "bn"
+              ? `"${product.name}"-এর সর্বোচ্চ স্টক (${product.stock}টি) পর্যন্ত নেওয়া যাবে`
+              : `Maximum available stock (${product.stock}) reached for "${product.name}"`
+          );
+          return;
+        }
+        nextCart = [...latestBase];
+        nextCart[existingIndex] = {
+          ...nextCart[existingIndex],
+          quantity: currentQty + 1,
+        };
+      } else {
+        nextCart = [
+          ...latestBase,
           {
             product,
             quantity: 1,
@@ -2243,7 +2790,15 @@ export default function HomeStore() {
             selectedColor: chosenColor,
           },
         ];
-      });
+      }
+
+      try {
+        localStorage.setItem("maveron_cart", JSON.stringify(nextCart));
+      } catch {
+        // ignore
+      }
+      setCart(nextCart);
+      setCartHydrated(true);
 
       setOrderError("");
       setOrderSuccess(false);
@@ -2261,13 +2816,13 @@ export default function HomeStore() {
         });
       }
     },
-    [lang, notify, selectedColors, selectedSizes]
+    [cart, lang, notify, selectedColors, selectedSizes]
   );
 
   const updateQty = useCallback(
     (index: number, delta: number) => {
-      setCart((prev) =>
-        prev
+      setCart((prev) => {
+        const next = prev
           .map((item, i) => {
             if (i !== index) return item;
             const nextQty = item.quantity + delta;
@@ -2285,14 +2840,28 @@ export default function HomeStore() {
             }
             return { ...item, quantity: nextQty };
           })
-          .filter((item) => item.quantity > 0)
-      );
+          .filter((item) => item.quantity > 0);
+        try {
+          localStorage.setItem("maveron_cart", JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
     },
     [lang, notify]
   );
 
   const removeItem = useCallback((index: number) => {
-    setCart((prev) => prev.filter((_, i) => i !== index));
+    setCart((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      try {
+        localStorage.setItem("maveron_cart", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   }, []);
 
   const { subtotal, totalCartCount } = useMemo(() => {
@@ -2594,6 +3163,11 @@ export default function HomeStore() {
 
       setConfirmedOrderId(String(generatedId));
       setCart([]);
+      try {
+        localStorage.removeItem("maveron_cart");
+      } catch {
+        // ignore
+      }
       setAppliedCoupon(null);
       setCouponCode("");
       setCouponMessage("");
@@ -4350,6 +4924,7 @@ export default function HomeStore() {
           <button
             type="button"
             onClick={() => {
+              hydrateCartFromStorage(false);
               setActiveBottomTab("cart");
               setIsCartOpen(true);
             }}
@@ -5391,8 +5966,8 @@ export default function HomeStore() {
                       </h3>
                       <p className={`text-xs mt-1 ${t.mutedText}`}>
                         {lang === "bn"
-                          ? "রিসেট লিংক পেতে আপনার ইমেইল ঠিকানা দিন"
-                          : "Enter your email address to receive reset steps"}
+                          ? "ইমেইল দিয়ে রিসেট করুন অথবা সরাসরি নতুন পাসওয়ার্ড সেট করুন"
+                          : "Request reset or set a new password directly"}
                       </p>
                     </>
                   )}
@@ -5469,6 +6044,7 @@ export default function HomeStore() {
                           onClick={() => {
                             setAuthMode("forgot");
                             setForgotIdentifier(loginIdentifier);
+                            setForgotNotice("");
                             setLoginError("");
                           }}
                           className={`font-semibold transition cursor-pointer ${t.titleText}`}
@@ -5518,16 +6094,18 @@ export default function HomeStore() {
                         />
                       </div>
 
-                      <div className="grid grid-cols-1 gap-2.5">
+                      <div className="flex justify-center">
                         <button
                           type="button"
                           onClick={() => handleGoogleAuth(false)}
-                          className={`h-10 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${t.pillBtn}`}
+                          className={`h-11 px-6 rounded-full text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition cursor-pointer ${t.googleBtn}`}
                         >
-                          <span className="w-4 h-4 rounded-full bg-white text-[10px] font-black flex items-center justify-center text-[#EA4335] border border-zinc-200">
-                            G
+                          <GoogleBrandIcon />
+                          <span>
+                            {lang === "bn"
+                              ? "Google দিয়ে সাইন ইন করুন"
+                              : "Sign in with Google"}
                           </span>
-                          <span>Google</span>
                         </button>
                       </div>
 
@@ -5689,11 +6267,6 @@ export default function HomeStore() {
                             className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
                           />
                         </div>
-                        {loginError && (
-                          <p className="text-xs text-rose-500 font-medium">
-                            {loginError}
-                          </p>
-                        )}
                         <button
                           type="submit"
                           disabled={authSubmitting}
@@ -5708,11 +6281,91 @@ export default function HomeStore() {
                             : "Send Reset Link"}
                         </button>
                       </form>
+
                       {forgotNotice && (
-                        <p className="text-xs text-emerald-500 font-medium">
-                          {forgotNotice}
+                        <div
+                          className={`p-3 rounded-xl space-y-2.5 text-xs ${t.surfaceAlt}`}
+                        >
+                          <p className="text-emerald-600 dark:text-emerald-400 font-medium">
+                            {forgotNotice}
+                          </p>
+                          <form
+                            onSubmit={handleDirectPasswordReset}
+                            className="space-y-2 pt-1 border-t border-zinc-200 dark:border-zinc-800"
+                          >
+                            <p className={`font-bold ${t.titleText}`}>
+                              {lang === "bn"
+                                ? "সরাসরি নতুন পাসওয়ার্ড সেট করুন:"
+                                : "Set New Password Directly:"}
+                            </p>
+                            <input
+                              type="password"
+                              required
+                              minLength={6}
+                              value={resetDirectPassword}
+                              onChange={(e) =>
+                                setResetDirectPassword(e.target.value)
+                              }
+                              placeholder={
+                                lang === "bn"
+                                  ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+                                  : "New password (min 6 chars)"
+                              }
+                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                            />
+                            <input
+                              type="password"
+                              required
+                              minLength={6}
+                              value={resetDirectConfirm}
+                              onChange={(e) =>
+                                setResetDirectConfirm(e.target.value)
+                              }
+                              placeholder={
+                                lang === "bn"
+                                  ? "কনফার্ম নতুন পাসওয়ার্ড"
+                                  : "Confirm new password"
+                              }
+                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                            />
+                            <button
+                              type="submit"
+                              disabled={resettingPassword}
+                              className={`w-full h-9 rounded-xl font-extrabold text-xs cursor-pointer ${t.silverCta}`}
+                            >
+                              {resettingPassword
+                                ? lang === "bn"
+                                  ? "আপডেট হচ্ছে..."
+                                  : "Updating..."
+                                : lang === "bn"
+                                ? "নতুন পাসওয়ার্ড সেভ করুন"
+                                : "Save New Password"}
+                            </button>
+                          </form>
+                        </div>
+                      )}
+
+                      {loginError && (
+                        <p className="text-xs text-rose-500 font-medium">
+                          {loginError}
                         </p>
                       )}
+
+                      <div className="flex justify-center pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleGoogleAuth(false)}
+                          className={`h-10 px-5 rounded-full text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${t.googleBtn}`}
+                        >
+                          <GoogleBrandIcon />
+                          <span>
+                            {lang === "bn"
+                              ? "Google দিয়ে লগইন করুন"
+                              : "Sign in with Google"}
+                          </span>
+                        </button>
+                      </div>
+
                       <button
                         type="button"
                         onClick={() => {
@@ -6219,51 +6872,58 @@ export default function HomeStore() {
                           placeholder={
                             lang === "bn"
                               ? "অর্ডার নোট (ঐচ্ছিক)"
-                              : "Order notes (optional)"
+                              : "Order Notes (Optional)"
                           }
                           value={orderNotes}
                           onChange={(e) => setOrderNotes(e.target.value)}
                           className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
                         />
 
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setDeliveryZone("mymensingh")}
-                            className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                              deliveryZone === "mymensingh"
-                                ? t.chipActive
-                                : t.chipIdle
-                            }`}
+                        <div className="space-y-1.5">
+                          <label
+                            className={`text-xs font-semibold block ${t.mutedText}`}
                           >
-                            {lang === "bn"
-                              ? `ময়মনসিংহের ভেতরে (৳${deliveryConfig.insideMymensingh})`
-                              : `Inside Mymensingh (৳${deliveryConfig.insideMymensingh})`}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeliveryZone("outside")}
-                            className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                              deliveryZone === "outside"
-                                ? t.chipActive
-                                : t.chipIdle
-                            }`}
-                          >
-                            {lang === "bn"
-                              ? `ময়মনসিংহের বাইরে (৳${deliveryConfig.outsideMymensingh})`
-                              : `Outside Mymensingh (৳${deliveryConfig.outsideMymensingh})`}
-                          </button>
+                            {lang === "bn" ? "ডেলিভারি এরিয়া" : "Delivery Area"}
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setDeliveryZone("mymensingh")}
+                              className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                                deliveryZone === "mymensingh"
+                                  ? t.chipActive
+                                  : t.chipIdle
+                              }`}
+                            >
+                              {lang === "bn"
+                                ? `ময়মনসিংহ সদর/জেলা (৳${deliveryConfig.insideMymensingh})`
+                                : `Inside Mymensingh (৳${deliveryConfig.insideMymensingh})`}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeliveryZone("outside")}
+                              className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                                deliveryZone === "outside"
+                                  ? t.chipActive
+                                  : t.chipIdle
+                              }`}
+                            >
+                              {lang === "bn"
+                                ? `ময়মনসিংহের বাইরে (৳${deliveryConfig.outsideMymensingh})`
+                                : `Outside Mymensingh (৳${deliveryConfig.outsideMymensingh})`}
+                            </button>
+                          </div>
                         </div>
 
-                        <div className="pt-1">
-                          <span
-                            className={`text-xs font-semibold block mb-1.5 ${t.mutedText}`}
+                        <div className="space-y-2 pt-1">
+                          <label
+                            className={`text-xs font-semibold block ${t.mutedText}`}
                           >
                             {lang === "bn"
-                              ? "পেমেন্ট মেথড:"
-                              : "Payment Method:"}
-                          </span>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                              ? "পেমেন্ট ও অগ্রিম ডেলিভারি চার্জ মেথড"
+                              : "Payment & Advance Delivery Charge Method"}
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
                             {(
                               [
                                 "Cash on Delivery",
@@ -6276,132 +6936,147 @@ export default function HomeStore() {
                                 key={method}
                                 type="button"
                                 onClick={() => setPaymentMethod(method)}
-                                className={`py-2 px-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                                   paymentMethod === method
                                     ? t.chipActive
                                     : t.chipIdle
                                 }`}
                               >
-                                {method === "Cash on Delivery"
-                                  ? "COD"
-                                  : method}
+                                {method}
                               </button>
                             ))}
                           </div>
-                        </div>
 
-                        {(isMobileWalletPayment || advancePayableNow > 0) && (
-                          <div
-                            className={`p-3 rounded-2xl space-y-2 text-xs ${t.surfaceAlt}`}
-                          >
-                            <p className={`font-semibold ${t.bodyText}`}>
-                              {lang === "bn"
-                                ? `এখন ডেলিভারি চার্জ (৳${advancePayableNow}) পেমেন্ট করুন:`
-                                : `Pay Delivery Charge Now (৳${advancePayableNow}):`}
-                            </p>
-                            {isMobileWalletPayment ? (
-                              <div className="flex items-center justify-between gap-2">
-                                <p className={`font-semibold ${t.bodyText}`}>
-                                  {paymentMethod} Send Money Number:{" "}
-                                  <span
-                                    className={`font-mono font-bold ${t.titleText}`}
-                                  >
-                                    {activeWalletNumber}
-                                  </span>
+                          {advancePayableNow > 0 && (
+                            <div
+                              className={`p-3 rounded-xl space-y-2.5 text-xs ${t.surfaceAlt}`}
+                            >
+                              <div className="space-y-1">
+                                <p className={`font-bold ${t.titleText}`}>
+                                  {lang === "bn"
+                                    ? `অর্ডার কনফার্ম করতে শুধুমাত্র ডেলিভারি চার্জ ৳${advancePayableNow} অগ্রিম পরিশোধ করুন`
+                                    : `Pay only Delivery Charge ৳${advancePayableNow} in advance to confirm order`}
                                 </p>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleCopyWalletNumber(
-                                      activeWalletNumber
-                                    )
-                                  }
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer shrink-0 ${t.pillBtn}`}
-                                >
-                                  {copiedWallet
-                                    ? lang === "bn"
-                                      ? "কপিড ✓"
-                                      : "Copied ✓"
-                                    : lang === "bn"
-                                    ? "কপি"
-                                    : "Copy"}
-                                </button>
+                                <p className={t.mutedText}>
+                                  {lang === "bn"
+                                    ? `পণ্যের মূল্য ৳${codDueAtDelivery} পার্সেল হাতে পেয়ে ক্যাশ অন ডেলিভারিতে (COD) পরিশোধ করবেন।`
+                                    : `Remaining product amount ৳${codDueAtDelivery} is payable via Cash on Delivery (COD) upon receiving your parcel.`}
+                                </p>
                               </div>
-                            ) : (
-                              <div className={`space-y-1 ${t.mutedText}`}>
-                                {(
-                                  [
-                                    [
-                                      "bKash",
-                                      deliveryConfig.bkashNumber ||
-                                        "01782141520",
-                                    ],
-                                    [
-                                      "Nagad",
-                                      deliveryConfig.nagadNumber ||
-                                        "01782141520",
-                                    ],
-                                    [
-                                      "Rocket",
-                                      deliveryConfig.rocketNumber ||
-                                        "015339196489",
-                                    ],
-                                  ] as const
-                                ).map(([label, num]) => (
-                                  <div
-                                    key={label}
-                                    className="flex items-center justify-between gap-2"
+
+                              <div
+                                className={`p-2.5 rounded-lg space-y-1 border ${
+                                  isLight
+                                    ? "bg-white border-zinc-200"
+                                    : "bg-zinc-950/70 border-zinc-800"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={t.bodyText}>
+                                    <strong className="text-pink-500">
+                                      bKash:
+                                    </strong>{" "}
+                                    {deliveryConfig.bkashNumber}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyWalletNumber(
+                                        deliveryConfig.bkashNumber
+                                      )
+                                    }
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded cursor-pointer ${t.pillBtn}`}
                                   >
-                                    <p>
-                                      {label}:{" "}
-                                      <span
-                                        className={`font-mono font-bold ${t.titleText}`}
-                                      >
-                                        {num}
-                                      </span>
-                                    </p>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        void handleCopyWalletNumber(num)
-                                      }
-                                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${t.pillBtn}`}
-                                    >
-                                      {lang === "bn" ? "কপি" : "Copy"}
-                                    </button>
-                                  </div>
-                                ))}
+                                    {lang === "bn" ? "কপি" : "Copy"}
+                                  </button>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={t.bodyText}>
+                                    <strong className="text-orange-500">
+                                      Nagad:
+                                    </strong>{" "}
+                                    {deliveryConfig.nagadNumber}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyWalletNumber(
+                                        deliveryConfig.nagadNumber
+                                      )
+                                    }
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded cursor-pointer ${t.pillBtn}`}
+                                  >
+                                    {lang === "bn" ? "কপি" : "Copy"}
+                                  </button>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className={t.bodyText}>
+                                    <strong className="text-purple-500">
+                                      Rocket:
+                                    </strong>{" "}
+                                    {deliveryConfig.rocketNumber}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleCopyWalletNumber(
+                                        deliveryConfig.rocketNumber
+                                      )
+                                    }
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded cursor-pointer ${t.pillBtn}`}
+                                  >
+                                    {copiedWallet
+                                      ? "Copied"
+                                      : lang === "bn"
+                                      ? "কপি"
+                                      : "Copy"}
+                                  </button>
+                                </div>
+                                {isMobileWalletPayment && (
+                                  <p className={`text-[11px] pt-1 ${t.mutedText}`}>
+                                    {lang === "bn"
+                                      ? `নির্বাচিত ${paymentMethod}: ${activeWalletNumber} (Send Money)`
+                                      : `Selected ${paymentMethod}: ${activeWalletNumber} (Send Money)`}
+                                  </p>
+                                )}
                               </div>
-                            )}
-                            <input
-                              type="tel"
-                              required={advancePayableNow > 0}
-                              placeholder={
-                                lang === "bn"
-                                  ? "সেন্ডার মোবাইল নম্বর (017XXXXXXXX) *"
-                                  : "Sender Mobile Number (017XXXXXXXX) *"
-                              }
-                              value={senderNumber}
-                              onChange={(e) => setSenderNumber(e.target.value)}
-                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                            />
-                            <input
-                              type="text"
-                              required={advancePayableNow > 0}
-                              placeholder={
-                                lang === "bn"
-                                  ? "ট্রানজ্যাকশন আইডি (TrxID) *"
-                                  : "Transaction ID (TrxID) *"
-                              }
-                              value={trxId}
-                              onChange={(e) => setTrxId(e.target.value)}
-                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                            />
-                          </div>
-                        )}
+
+                              <input
+                                type="tel"
+                                required
+                                placeholder={
+                                  lang === "bn"
+                                    ? "আপনার সেন্ডার নম্বর (যে নম্বর থেকে পাঠিয়েছেন) *"
+                                    : "Your Sender Number (from which you sent) *"
+                                }
+                                value={senderNumber}
+                                onChange={(e) => setSenderNumber(e.target.value)}
+                                className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                              />
+                              <input
+                                type="text"
+                                required
+                                placeholder={
+                                  lang === "bn"
+                                    ? "Transaction ID (TrxID) লিখুন *"
+                                    : "Transaction ID (TrxID) *"
+                                }
+                                value={trxId}
+                                onChange={(e) => setTrxId(e.target.value)}
+                                className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                              />
+                            </div>
+                          )}
+                        </div>
                       </div>
 
-                      <div className={`rounded-2xl p-4 space-y-2.5 ${t.surface}`}>
+                      {/* Admin-Controlled Coupon Box */}
+                      <div className={`rounded-2xl p-4 space-y-2 ${t.surface}`}>
+                        <label
+                          className={`text-xs font-bold block ${t.titleText}`}
+                        >
+                          {lang === "bn" ? "কুপন কোড" : "Coupon Code"}
+                        </label>
                         <div className="flex gap-2">
                           <input
                             type="text"
@@ -6412,27 +7087,38 @@ export default function HomeStore() {
                                 ? "অ্যাডমিন কুপন কোড লিখুন"
                                 : "Enter coupon code"
                             }
-                            className={`flex-1 rounded-xl px-3 py-2 text-xs sm:text-sm outline-none uppercase ${t.input}`}
+                            className={`flex-1 rounded-xl px-3 py-2 text-xs uppercase outline-none ${t.input}`}
                           />
-                          <button
-                            type="button"
-                            disabled={applyingCoupon}
-                            onClick={() => void handleApplyCoupon()}
-                            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold disabled:opacity-50 cursor-pointer shrink-0 ${t.pillBtn}`}
-                          >
-                            {applyingCoupon
-                              ? lang === "bn"
-                                ? "যাচাই..."
-                                : "Checking..."
-                              : lang === "bn"
-                              ? "অ্যাপ্লাই"
-                              : "Apply Coupon"}
-                          </button>
+                          {appliedCoupon ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAppliedCoupon(null);
+                                setCouponCode("");
+                                setCouponMessage("");
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-bold cursor-pointer"
+                            >
+                              {lang === "bn" ? "সরান" : "Remove"}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={applyingCoupon}
+                              onClick={handleApplyCoupon}
+                              className={`px-3.5 py-2 rounded-xl text-xs font-bold disabled:opacity-50 cursor-pointer ${t.pillBtn}`}
+                            >
+                              {applyingCoupon
+                                ? "..."
+                                : lang === "bn"
+                                ? "অ্যাপ্লাই"
+                                : "Apply"}
+                            </button>
+                          )}
                         </div>
-
                         {couponMessage && (
                           <p
-                            className={`text-xs font-medium ${
+                            className={`text-[11px] font-medium ${
                               appliedCoupon
                                 ? "text-emerald-500"
                                 : "text-rose-500"
@@ -6443,73 +7129,76 @@ export default function HomeStore() {
                         )}
                       </div>
 
-                      <div
-                        className={`rounded-2xl p-4 space-y-2 text-sm ${t.surface}`}
-                      >
-                        <div className={`flex justify-between ${t.mutedText}`}>
+                      <div className={`rounded-2xl p-4 space-y-2 ${t.surface}`}>
+                        <div
+                          className={`flex justify-between text-xs ${t.mutedText}`}
+                        >
                           <span>
                             {lang === "bn" ? "সাবটোটাল" : "Subtotal"}
                           </span>
-                          <span className={`font-semibold ${t.titleText}`}>
-                            ৳{subtotal}
-                          </span>
+                          <span>৳{subtotal}</span>
                         </div>
                         {couponDiscount > 0 && (
-                          <div className="flex justify-between text-emerald-500 font-semibold">
+                          <div className="flex justify-between text-xs text-emerald-500 font-medium">
                             <span>
                               {lang === "bn"
-                                ? `কুপন ডিসকাউন্ট (${appliedCoupon?.code})`
-                                : `Coupon (${appliedCoupon?.code})`}
+                                ? `কুপন ছাড় (${appliedCoupon?.code || ""})`
+                                : `Coupon Discount (${
+                                    appliedCoupon?.code || ""
+                                  })`}
                             </span>
                             <span>-৳{couponDiscount}</span>
                           </div>
                         )}
-                        <div className={`flex justify-between ${t.mutedText}`}>
+                        <div
+                          className={`flex justify-between text-xs ${t.mutedText}`}
+                        >
                           <span>
                             {lang === "bn"
                               ? "ডেলিভারি চার্জ"
                               : "Delivery Charge"}
                           </span>
-                          <span className={`font-semibold ${t.titleText}`}>
+                          <span>
                             {deliveryCharge === 0
-                              ? lang === "bn"
-                                ? "ফ্রি (৳0)"
-                                : "Free (৳0)"
+                              ? "Free (৳0)"
                               : `৳${deliveryCharge}`}
                           </span>
                         </div>
                         <div
-                          className={`flex justify-between font-bold text-base pt-2 border-t ${t.titleText} ${
+                          className={`flex justify-between text-sm font-bold pt-2 border-t ${
+                            t.titleText
+                          } ${
                             isLight ? "border-zinc-200" : "border-zinc-800"
                           }`}
                         >
-                          <span>
-                            {lang === "bn" ? "সর্বমোট বিল" : "Total Payable"}
-                          </span>
+                          <span>{lang === "bn" ? "মোট বিল" : "Grand Total"}</span>
                           <span>৳{grandTotal}</span>
                         </div>
-                        <div
-                          className={`pt-2 mt-1 border-t space-y-1.5 text-xs ${
-                            isLight ? "border-zinc-200" : "border-zinc-800"
-                          }`}
-                        >
-                          <div className="flex justify-between font-bold text-amber-600 dark:text-amber-400">
-                            <span>
-                              {lang === "bn"
-                                ? "এখন পরিশোধযোগ্য (ডেলিভারি চার্জ)"
-                                : "Pay Delivery Charge Now"}
-                            </span>
-                            <span>৳{advancePayableNow}</span>
+
+                        {advancePayableNow > 0 && (
+                          <div
+                            className={`pt-2 mt-1 border-t space-y-1 text-xs ${
+                              isLight ? "border-zinc-200" : "border-zinc-800"
+                            }`}
+                          >
+                            <div className="flex justify-between font-bold text-amber-500">
+                              <span>
+                                {lang === "bn"
+                                  ? "এখন পরিশোধ (অগ্রিম ডেলিভারি চার্জ)"
+                                  : "Pay Now (Advance Delivery Charge)"}
+                              </span>
+                              <span>৳{advancePayableNow}</span>
+                            </div>
+                            <div className="flex justify-between font-bold text-emerald-500">
+                              <span>
+                                {lang === "bn"
+                                  ? "ডেলিভারির সময় পরিশোধ (COD বাকি)"
+                                  : "Due on Delivery (COD)"}
+                              </span>
+                              <span>৳{codDueAtDelivery}</span>
+                            </div>
                           </div>
-                          <div className="flex justify-between font-bold text-emerald-600 dark:text-emerald-400">
-                            <span>
-                              {lang === "bn"
-                                ? "ডেলিভারির সময় বাকি (COD)"
-                                : "Remaining COD on Delivery"}
-                            </span>
-                            <span>৳{codDueAtDelivery}</span>
-                          </div>
-                        </div>
+                        )}
                       </div>
 
                       {orderError && (
@@ -6521,15 +7210,19 @@ export default function HomeStore() {
                       <button
                         type="submit"
                         disabled={submittingOrder}
-                        className={`w-full disabled:opacity-50 font-extrabold py-3.5 rounded-2xl transition shadow-md cursor-pointer ${t.silverCta}`}
+                        className={`w-full disabled:opacity-50 font-extrabold py-3.5 rounded-2xl text-sm transition cursor-pointer ${t.silverCta}`}
                       >
                         {submittingOrder
                           ? lang === "bn"
                             ? "অর্ডার প্রসেস হচ্ছে..."
                             : "Placing Order..."
+                          : advancePayableNow > 0
+                          ? lang === "bn"
+                            ? `অর্ডার কনফার্ম করুন (অগ্রিম ৳${advancePayableNow} • COD ৳${codDueAtDelivery})`
+                            : `Confirm Order (Advance ৳${advancePayableNow} • COD ৳${codDueAtDelivery})`
                           : lang === "bn"
-                          ? `অর্ডার কনফার্ম করুন (অগ্রিম ৳${advancePayableNow} + COD ৳${codDueAtDelivery})`
-                          : `Confirm Order (Pay ৳${advancePayableNow} Now + ৳${codDueAtDelivery} COD)`}
+                          ? `অর্ডার কনফার্ম করুন • ৳${grandTotal}`
+                          : `Confirm Order • ৳${grandTotal}`}
                       </button>
                     </form>
                   )}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -102,6 +102,10 @@ function normalizePhone(raw: string): string {
   return digits;
 }
 
+function isValidEmail(raw: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.trim());
+}
+
 function getInitialThemeMode(): ThemeMode {
   if (typeof window === "undefined") return "light";
   try {
@@ -131,6 +135,9 @@ function resolveCourierTrackUrl(order: TrackedOrder): string | null {
       code
     )}`;
   }
+  if (courier.includes("steadfast")) {
+    return `https://steadfast.com.bd/t/${encodeURIComponent(code)}`;
+  }
   return null;
 }
 
@@ -146,6 +153,7 @@ export default function TrackOrderPage() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const autoLookupRanRef = useRef(false);
 
   const isLight = themeMode === "light";
 
@@ -188,20 +196,133 @@ export default function TrackOrderPage() {
       : "bg-[#0E0E12] text-zinc-400 border-t border-zinc-800",
   };
 
+  const saveRecentLookup = useCallback((cleanOrderId: string, contactValue: string) => {
+    setRecentLookups((prev) => {
+      const next: RecentLookupItem[] = [
+        {
+          orderId: cleanOrderId,
+          phone: contactValue,
+          trackedAt: new Date().toISOString(),
+        },
+        ...prev.filter(
+          (item) =>
+            !(
+              item.orderId.toLowerCase() === cleanOrderId.toLowerCase() &&
+              item.phone.toLowerCase() === contactValue.toLowerCase()
+            )
+        ),
+      ].slice(0, 4);
+      try {
+        localStorage.setItem(RECENT_LOOKUPS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const performLookup = useCallback(
+    async (rawOrderId: string, rawPhoneOrEmail: string, activeLang: Lang = lang) => {
+      const cleanOrderId = rawOrderId.trim().replace(/^#/, "");
+      const trimmedContact = rawPhoneOrEmail.trim();
+      const hasAt = trimmedContact.includes("@");
+      const cleanPhone = hasAt ? "" : normalizePhone(trimmedContact);
+      const cleanEmail = hasAt ? trimmedContact.toLowerCase() : "";
+
+      if (!cleanOrderId || (!cleanPhone && !cleanEmail)) {
+        setErrorMsg(
+          activeLang === "bn"
+            ? "অর্ডার ট্র্যাক করতে Order ID এবং Phone Number বা Email দিন।"
+            : "Please enter both Order ID and Phone Number or Email to track your order."
+        );
+        setSearched(true);
+        setOrders([]);
+        return;
+      }
+
+      if (hasAt) {
+        if (!isValidEmail(cleanEmail)) {
+          setErrorMsg(
+            activeLang === "bn"
+              ? "সঠিক Email অথবা ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX বা name@gmail.com)।"
+              : "Please enter a valid email address or 11-digit phone number (e.g. 017XXXXXXXX or name@gmail.com)."
+          );
+          setSearched(true);
+          setOrders([]);
+          return;
+        }
+      } else if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
+        setErrorMsg(
+          activeLang === "bn"
+            ? "সঠিক ১১ সংখ্যার মোবাইল নম্বর বা Email দিন (যেমন: 017XXXXXXXX বা name@gmail.com)।"
+            : "Please enter a valid 11-digit phone number or email address (e.g. 017XXXXXXXX or name@gmail.com)."
+        );
+        setSearched(true);
+        setOrders([]);
+        return;
+      }
+
+      const contactForHistory = hasAt ? cleanEmail : cleanPhone;
+
+      setLoading(true);
+      setErrorMsg("");
+      setSearched(true);
+      setStatusFilter("all");
+
+      try {
+        const queryParams = new URLSearchParams({
+          orderId: cleanOrderId,
+        });
+        if (hasAt) {
+          queryParams.set("email", cleanEmail);
+          queryParams.set("phone", cleanEmail);
+        } else {
+          queryParams.set("phone", cleanPhone);
+        }
+
+        const url = `/api/orders/track?${queryParams.toString()}`;
+        const res = await fetch(url, { cache: "no-store" });
+        const data = await res.json();
+
+        if (!res.ok || !data.success || !Array.isArray(data.orders)) {
+          throw new Error(data.message || "Could not verify order.");
+        }
+
+        const foundOrders = data.orders as TrackedOrder[];
+        setOrders(foundOrders);
+        if (foundOrders.length > 0) {
+          saveRecentLookup(cleanOrderId, contactForHistory);
+        }
+      } catch (err: unknown) {
+        const msg =
+          err instanceof Error ? err.message : "Failed to search order status.";
+        setErrorMsg(msg);
+        setOrders([]);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [lang, saveRecentLookup]
+  );
+
   useEffect(() => {
+    let initialLang: Lang = "en";
     try {
       const savedLang =
         localStorage.getItem("maveron_store_lang") ||
         localStorage.getItem("zavero_store_lang");
       if (savedLang === "en" || savedLang === "bn") {
+        initialLang = savedLang;
         setLang(savedLang);
       }
 
       const savedTheme = localStorage.getItem("maveron_theme_mode");
       if (savedTheme === "night" || savedTheme === "light") {
         setThemeMode(savedTheme);
+        document.documentElement.setAttribute("data-maveron-theme", savedTheme);
       } else {
         setThemeMode("light");
+        document.documentElement.setAttribute("data-maveron-theme", "light");
       }
 
       const rawRecent = localStorage.getItem(RECENT_LOOKUPS_KEY);
@@ -215,37 +336,18 @@ export default function TrackOrderPage() {
       if (typeof window !== "undefined") {
         const params = new URLSearchParams(window.location.search);
         const qOrderId = (params.get("orderId") || "").trim();
-        const qPhone = (params.get("phone") || "").trim();
+        const qPhone = (params.get("phone") || params.get("email") || "").trim();
         if (qOrderId) setOrderIdInput(qOrderId);
         if (qPhone) setPhoneInput(qPhone);
+        if (qOrderId && qPhone && !autoLookupRanRef.current) {
+          autoLookupRanRef.current = true;
+          void performLookup(qOrderId, qPhone, initialLang);
+        }
       }
     } catch {
       // ignore
     }
-  }, []);
-
-  const saveRecentLookup = (cleanOrderId: string, cleanPhone: string) => {
-    try {
-      const next: RecentLookupItem[] = [
-        {
-          orderId: cleanOrderId,
-          phone: cleanPhone,
-          trackedAt: new Date().toISOString(),
-        },
-        ...recentLookups.filter(
-          (item) =>
-            !(
-              item.orderId.toLowerCase() === cleanOrderId.toLowerCase() &&
-              item.phone === cleanPhone
-            )
-        ),
-      ].slice(0, 4);
-      setRecentLookups(next);
-      localStorage.setItem(RECENT_LOOKUPS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  };
+  }, [performLookup]);
 
   const toggleLanguage = () => {
     const next: Lang = lang === "en" ? "bn" : "en";
@@ -262,6 +364,9 @@ export default function TrackOrderPage() {
     setThemeMode(next);
     try {
       localStorage.setItem("maveron_theme_mode", next);
+      document.documentElement.setAttribute("data-maveron-theme", next);
+      document.documentElement.style.colorScheme =
+        next === "light" ? "light" : "dark";
     } catch {
       // ignore
     }
@@ -277,66 +382,9 @@ export default function TrackOrderPage() {
     }
   };
 
-  const performLookup = async (rawOrderId: string, rawPhone: string) => {
-    const cleanOrderId = rawOrderId.trim().replace(/^#/, "");
-    const cleanPhone = normalizePhone(rawPhone.trim());
-
-    if (!cleanOrderId || !cleanPhone) {
-      setErrorMsg(
-        lang === "bn"
-          ? "অর্ডার ট্র্যাক করতে Order ID এবং Phone Number উভয়টিই দিন।"
-          : "Please enter both Order ID and Phone Number to track your order."
-      );
-      setSearched(true);
-      setOrders([]);
-      return;
-    }
-
-    if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
-      setErrorMsg(
-        lang === "bn"
-          ? "সঠিক ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।"
-          : "Please enter a valid 11-digit phone number (e.g. 017XXXXXXXX)."
-      );
-      setSearched(true);
-      setOrders([]);
-      return;
-    }
-
-    setLoading(true);
-    setErrorMsg("");
-    setSearched(true);
-    setStatusFilter("all");
-
-    try {
-      const url = `/api/orders/track?orderId=${encodeURIComponent(
-        cleanOrderId
-      )}&phone=${encodeURIComponent(cleanPhone)}`;
-      const res = await fetch(url, { cache: "no-store" });
-      const data = await res.json();
-
-      if (!res.ok || !data.success || !Array.isArray(data.orders)) {
-        throw new Error(data.message || "Could not verify order.");
-      }
-
-      const foundOrders = data.orders as TrackedOrder[];
-      setOrders(foundOrders);
-      if (foundOrders.length > 0) {
-        saveRecentLookup(cleanOrderId, cleanPhone);
-      }
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : "Failed to search order status.";
-      setErrorMsg(msg);
-      setOrders([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    await performLookup(orderIdInput, phoneInput);
+    await performLookup(orderIdInput, phoneInput, lang);
   };
 
   const handleResetLookup = () => {
@@ -482,8 +530,8 @@ export default function TrackOrderPage() {
                 </h1>
                 <p className={`text-xs sm:text-sm ${t.mutedText}`}>
                   {lang === "bn"
-                    ? "অর্ডার দেখতে Order ID এবং অর্ডারের সময় ব্যবহৃত Phone Number উভয়টিই দিন।"
-                    : "Enter both your Order ID and Phone Number. Results only appear when both match."}
+                    ? "অর্ডার দেখতে Order ID এবং অর্ডারের সময় ব্যবহৃত Phone Number বা Email দিন।"
+                    : "Enter both your Order ID and Phone Number or Email. Results only appear when both match."}
                 </p>
               </div>
             </div>
@@ -542,15 +590,15 @@ export default function TrackOrderPage() {
                 </div>
               </div>
 
-              {/* Phone Number */}
+              {/* Phone Number or Email */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="track-phone"
                   className={`block text-xs font-bold ${t.titleText}`}
                 >
                   {lang === "bn"
-                    ? "মোবাইল নম্বর (Phone Number) *"
-                    : "Phone Number *"}
+                    ? "মোবাইল নম্বর বা ইমেইল (Phone Number or Email) *"
+                    : "Phone Number or Email *"}
                 </label>
                 <div className="relative">
                   <Phone
@@ -558,14 +606,14 @@ export default function TrackOrderPage() {
                   />
                   <input
                     id="track-phone"
-                    type="tel"
+                    type="text"
                     required
                     value={phoneInput}
                     onChange={(e) => setPhoneInput(e.target.value)}
                     placeholder={
                       lang === "bn"
-                        ? "যেমন: 017XXXXXXXX"
-                        : "e.g. 017XXXXXXXX"
+                        ? "যেমন: 017XXXXXXXX বা name@gmail.com"
+                        : "e.g. 017XXXXXXXX or name@gmail.com"
                     }
                     className={`w-full rounded-xl pl-10 pr-9 py-3 text-sm outline-none ${t.input}`}
                   />
@@ -573,7 +621,7 @@ export default function TrackOrderPage() {
                     <button
                       type="button"
                       onClick={() => setPhoneInput("")}
-                      aria-label="Clear Phone Number"
+                      aria-label="Clear Phone Number or Email"
                       className={`absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer ${t.mutedText}`}
                     >
                       <X className="w-4 h-4" />
@@ -616,7 +664,7 @@ export default function TrackOrderPage() {
                       onClick={() => {
                         setOrderIdInput(item.orderId);
                         setPhoneInput(item.phone);
-                        void performLookup(item.orderId, item.phone);
+                        void performLookup(item.orderId, item.phone, lang);
                       }}
                       className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg cursor-pointer transition ${t.pillBtn}`}
                     >
@@ -676,13 +724,13 @@ export default function TrackOrderPage() {
               >
                 <p className={`text-sm font-semibold ${t.titleText}`}>
                   {lang === "bn"
-                    ? "Order ID এবং Phone Number মিলেনি"
-                    : "Order ID and Phone Number did not match"}
+                    ? "Order ID এবং Phone Number বা Email মিলেনি"
+                    : "Order ID and Phone Number or Email did not match"}
                 </p>
                 <p className={`text-xs ${t.mutedText}`}>
                   {lang === "bn"
-                    ? "সঠিক Order ID এবং অর্ডার করার সময় ব্যবহৃত সঠিক মোবাইল নম্বর একসাথে দিন।"
-                    : "Please make sure both the Order ID and the exact Phone Number used during checkout match an existing order."}
+                    ? "সঠিক Order ID এবং অর্ডার করার সময় ব্যবহৃত সঠিক মোবাইল নম্বর বা ইমেইল একসাথে দিন।"
+                    : "Please make sure both the Order ID and the exact Phone Number or Email used during checkout match an existing order."}
                 </p>
               </div>
             ) : (

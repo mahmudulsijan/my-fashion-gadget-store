@@ -4,8 +4,7 @@ import { promises as fs } from "fs";
 import path from "path";
 import mongoose, { Schema, Model } from "mongoose";
 import { hasAdminAccess } from "@/app/lib/adminAuth";
-
-
+import { connectDB } from "@/app/lib/mongodb";
 
 export type StaffPermissionKey =
   | "orders"
@@ -208,9 +207,8 @@ function hasMongoUri(): boolean {
 async function ensureMongoConnected(): Promise<boolean> {
   if (!hasMongoUri()) return false;
   try {
-    if (mongoose.connection.readyState === 1) return true;
-    await mongoose.connect(process.env.MONGODB_URI!.trim());
-    return mongoose.connection.readyState === 1;
+    await connectDB();
+    return Number(mongoose.connection.readyState) === 1;
   } catch (err) {
     console.warn("Staffs MongoDB connect fallback:", err);
     return false;

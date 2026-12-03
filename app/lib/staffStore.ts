@@ -2,8 +2,7 @@ import crypto from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 import mongoose, { Schema, Model } from "mongoose";
-// আপনার প্রজেক্টের DB কানেকশন ফাইল অনুযায়ী পাথ ঠিক করে নিন:
-// import { connectDB } from "@/app/lib/mongodb";
+import { connectDB } from "@/app/lib/mongodb";
 
 export type StaffPermissionKey =
   | "orders"
@@ -113,7 +112,6 @@ const DEFAULT_STAFF_RECORDS: StaffAccountRecord[] = [
   },
 ];
 
-// --- Optional Mongoose Model ---
 const StaffSchema = new Schema<StaffAccountRecord>(
   {
     id: { type: String, required: true, unique: true, index: true },
@@ -163,11 +161,8 @@ function hasMongoUri(): boolean {
 async function ensureMongoConnected(): Promise<boolean> {
   if (!hasMongoUri()) return false;
   try {
-    if (mongoose.connection.readyState === 1) return true;
-    // চাইলে আপনার নিজস্ব connectDB() কল করতে পারেন:
-    // await connectDB();
-    await mongoose.connect(process.env.MONGODB_URI!.trim());
-    return mongoose.connection.readyState === 1;
+    await connectDB();
+    return Number(mongoose.connection.readyState) === 1;
   } catch (err) {
     console.warn("MongoDB staff connection fallback:", err);
     return false;

@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ShoppingBag,
@@ -333,12 +333,13 @@ function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
       item.description ||
         `${String(item.name || "This product")} from ${BRAND_NAME} (${BRAND_TAGLINE}) is crafted for everyday comfort, style, and reliable performance.`
     ),
-    stock: item.stock !== undefined ? Number(item.stock) : 10,
+    stock: item.stock !== undefined ? Math.max(0, Number(item.stock)) : 10,
   };
 }
 
 function ProductDetailsContent() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const routeId = String(params?.id || "").trim();
 
   const [isMounted, setIsMounted] = useState(false);
@@ -365,6 +366,7 @@ function ProductDetailsContent() {
   const [revComment, setRevComment] = useState("");
   const [revPhoto, setRevPhoto] = useState("");
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewNotice, setReviewNotice] = useState("");
   const [reviewError, setReviewError] = useState("");
   const [lightboxImg, setLightboxImg] = useState<{
@@ -479,6 +481,7 @@ function ProductDetailsContent() {
           if (found) {
             setProduct(found);
             setActiveImgIdx(0);
+            setQuantity(1);
             setSelectedSize(found.sizes?.[0] || "");
             setSelectedColor(found.colors?.[0] || "");
           } else {
@@ -589,15 +592,8 @@ function ProductDetailsContent() {
 
   const displayedMainImage = useMemo(() => {
     if (!product) return "/hero-banner.jpg";
-    if (selectedColor) {
-      const key = selectedColor.trim().toLowerCase();
-      const mappedImg = product.colorImages?.[key];
-      if (mappedImg && product.images[activeImgIdx] === mappedImg) {
-        return mappedImg;
-      }
-    }
-    return product.images[activeImgIdx] || product.images[0];
-  }, [product, selectedColor, activeImgIdx]);
+    return product.images[activeImgIdx] || product.images[0] || "/hero-banner.jpg";
+  }, [product, activeImgIdx]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -612,19 +608,29 @@ function ProductDetailsContent() {
     setZoomOrigin(`${x.toFixed(1)}% ${y.toFixed(1)}%`);
   };
 
+  // Since the Cart Drawer lives on the home page ("/"), saving to localStorage ("maveron_cart")
+  // + sessionStorage ("maveron_pending_checkout", "maveron_open_cart_drawer") and navigating to
+  // "/?cart=open#cart" opens the home page Cart Drawer immediately with the newly added item.
   const pushToCartStorage = (
     targetProduct: ApiProduct,
     qty: number,
     optSize?: string,
-    optColor?: string
+    optColor?: string,
+    openHomeCartDrawer = false
   ) => {
     try {
+      if (targetProduct.stock <= 0 || qty <= 0) return false;
+      const safeQty = Math.min(targetProduct.stock, qty);
       const raw = localStorage.getItem("maveron_cart");
-      const current = raw ? JSON.parse(raw) : [];
+      const parsed = raw ? JSON.parse(raw) : [];
+      const current = Array.isArray(parsed) ? [...parsed] : [];
+
       const chosenImg =
         (optColor && targetProduct.colorImages?.[optColor.trim().toLowerCase()]) ||
+        targetProduct.images[activeImgIdx] ||
         targetProduct.images[0] ||
         "/hero-banner.jpg";
+
       const cartItemObj = {
         id: targetProduct.id,
         name: targetProduct.name,
@@ -633,67 +639,150 @@ function ProductDetailsContent() {
         price: targetProduct.price,
         oldPrice: targetProduct.oldPrice,
         image: chosenImg,
+        secondaryImage: targetProduct.images[1],
+        images: targetProduct.images,
+        colorImages: targetProduct.colorImages,
         badge: targetProduct.badge,
         sizes: targetProduct.sizes,
         colors: targetProduct.colors,
-        colorImages: targetProduct.colorImages,
         specs: targetProduct.specs,
         description: targetProduct.description,
         stock: targetProduct.stock,
       };
+
+      const normalizedSize = (optSize || "").trim() || undefined;
+      const normalizedColor = (optColor || "").trim() || undefined;
+
       const idx = current.findIndex(
         (entry: {
-          product?: { id?: string };
+          id?: string;
+          productId?: string;
+          product?: { id?: string; _id?: string };
           selectedOption?: string;
+          size?: string;
           selectedColor?: string;
-        }) =>
-          entry.product?.id === targetProduct.id &&
-          entry.selectedOption === optSize &&
-          entry.selectedColor === optColor
+          color?: string;
+        }) => {
+          const entryProdId = String(
+            entry?.product?.id ||
+              entry?.product?._id ||
+              entry?.id ||
+              entry?.productId ||
+              ""
+          ).trim();
+          const entrySize = String(
+            entry?.selectedOption || entry?.size || ""
+          ).trim();
+          const entryColor = String(
+            entry?.selectedColor || entry?.color || ""
+          ).trim();
+          return (
+            entryProdId === String(targetProduct.id).trim() &&
+            entrySize === (normalizedSize || "") &&
+            entryColor === (normalizedColor || "")
+          );
+        }
       );
+
       if (idx > -1) {
-        current[idx].quantity = (current[idx].quantity || 1) + qty;
+        const existingQty = Number(current[idx]?.quantity || 0);
+        current[idx] = {
+          ...current[idx],
+          product: {
+            ...(current[idx]?.product || {}),
+            ...cartItemObj,
+          },
+          quantity: Math.min(targetProduct.stock, existingQty + safeQty),
+          selectedOption: normalizedSize,
+          selectedColor: normalizedColor,
+        };
       } else {
         current.push({
           product: cartItemObj,
-          quantity: qty,
-          selectedOption: optSize,
-          selectedColor: optColor,
+          quantity: safeQty,
+          selectedOption: normalizedSize,
+          selectedColor: normalizedColor,
         });
       }
+
       localStorage.setItem("maveron_cart", JSON.stringify(current));
+
+      try {
+        sessionStorage.setItem(
+          "maveron_pending_checkout",
+          JSON.stringify({
+            product: cartItemObj,
+            quantity: safeQty,
+            selectedOption: normalizedSize,
+            selectedColor: normalizedColor,
+          })
+        );
+        if (openHomeCartDrawer) {
+          sessionStorage.setItem("maveron_open_cart_drawer", "1");
+        }
+      } catch {
+        // ignore
+      }
+
+      window.dispatchEvent(new Event("maveron_cart_updated"));
+      window.dispatchEvent(
+        new CustomEvent("maveron:cart-updated", {
+          detail: {
+            openDrawer: openHomeCartDrawer,
+            item: {
+              product: cartItemObj,
+              quantity: safeQty,
+              selectedOption: normalizedSize,
+              selectedColor: normalizedColor,
+            },
+          },
+        })
+      );
+
+      if (openHomeCartDrawer) {
+        router.push("/?cart=open#cart");
+      }
+      return true;
     } catch {
-      // ignore
+      return false;
     }
   };
 
   const handleAddCurrentToCart = () => {
     if (!product || product.stock <= 0) return;
-    pushToCartStorage(
+    const saved = pushToCartStorage(
       product,
-      quantity,
+      Math.min(product.stock, quantity),
       selectedSize || undefined,
-      selectedColor || undefined
+      selectedColor || undefined,
+      true
     );
-    setAddedNotice(true);
-    window.setTimeout(() => setAddedNotice(false), 2200);
+    if (saved) {
+      setAddedNotice(true);
+      window.setTimeout(() => setAddedNotice(false), 2200);
+    }
   };
 
   const handleAddBundleToCart = () => {
     if (!product) return;
-    pushToCartStorage(
-      product,
-      1,
-      selectedSize || undefined,
-      selectedColor || undefined
-    );
     for (const item of frequentlyBoughtTogether) {
       if (item.stock > 0) {
-        pushToCartStorage(item, 1, item.sizes?.[0], item.colors?.[0]);
+        pushToCartStorage(item, 1, item.sizes?.[0], item.colors?.[0], false);
       }
     }
-    setAddedNotice(true);
-    window.setTimeout(() => setAddedNotice(false), 2200);
+    if (product.stock > 0) {
+      const saved = pushToCartStorage(
+        product,
+        1,
+        selectedSize || undefined,
+        selectedColor || undefined,
+        true
+      );
+      if (saved) {
+        setAddedNotice(true);
+        window.setTimeout(() => setAddedNotice(false), 2200);
+      }
+    }
   };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -725,8 +814,9 @@ function ProductDetailsContent() {
     }
   };
 
- const handleReviewSubmit = async (e: React.FormEvent) => {
+  const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingReview || uploadingPhoto) return;
     const scopedPid = String(product?.id || "").trim();
     if (!scopedPid) {
       setReviewError(
@@ -740,6 +830,7 @@ function ProductDetailsContent() {
 
     setReviewNotice("");
     setReviewError("");
+    setSubmittingReview(true);
 
     const payload = {
       productId: scopedPid,
@@ -784,10 +875,12 @@ function ProductDetailsContent() {
           ? "নেটওয়ার্ক সমস্যা হয়েছে, আবার চেষ্টা করুন।"
           : "Network error. Please try again."
       );
+    } finally {
+      setSubmittingReview(false);
     }
   };
 
-    if (loading) {
+  if (loading) {
     return (
       <div
         suppressHydrationWarning
@@ -905,10 +998,11 @@ function ProductDetailsContent() {
               href={WHATSAPP_WA_LINK}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-full whitespace-nowrap"
+              aria-label={`WhatsApp ${WHATSAPP_DISPLAY}`}
+              title="WhatsApp"
+              className="w-9 h-9 inline-flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-full shrink-0"
             >
-              <MessageCircle className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{WHATSAPP_DISPLAY}</span>
+              <MessageCircle className="w-4 h-4" />
             </a>
           </div>
         </div>
@@ -1094,16 +1188,20 @@ function ProductDetailsContent() {
               >
                 <button
                   type="button"
+                  disabled={product.stock <= 0 || quantity <= 1}
                   onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="px-3 py-2.5 text-sm font-bold cursor-pointer"
+                  className="px-3 py-2.5 text-sm font-bold cursor-pointer disabled:opacity-40"
                 >
                   -
                 </button>
                 <span className="px-3 text-sm font-bold">{quantity}</span>
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => q + 1)}
-                  className="px-3 py-2.5 text-sm font-bold cursor-pointer"
+                  disabled={product.stock <= 0 || quantity >= product.stock}
+                  onClick={() =>
+                    setQuantity((q) => Math.min(product.stock, q + 1))
+                  }
+                  className="px-3 py-2.5 text-sm font-bold cursor-pointer disabled:opacity-40"
                 >
                   +
                 </button>
@@ -1331,13 +1429,17 @@ function ProductDetailsContent() {
               />
               <button
                 type="submit"
-                disabled={uploadingPhoto}
+                disabled={uploadingPhoto || submittingReview}
                 className={`sm:col-span-2 disabled:opacity-50 text-xs sm:text-sm font-extrabold py-2 px-4 rounded-xl cursor-pointer ${t.cta}`}
               >
                 {uploadingPhoto
                   ? isMounted && lang === "bn"
                     ? "আপলোড হচ্ছে..."
                     : "Uploading..."
+                  : submittingReview
+                  ? isMounted && lang === "bn"
+                    ? "জমা হচ্ছে..."
+                    : "Posting..."
                   : isMounted && lang === "bn"
                   ? "রিভিউ দিন"
                   : "Post Review"}
@@ -1464,7 +1566,11 @@ function ProductDetailsContent() {
                           caption: `${r.name} • ${r.rating} ★`,
                         })
                       }
-                      className="group relative w-full h-40 rounded-xl overflow-hidden border border-zinc-700/40 p-2 flex items-center justify-center bg-zinc-950/20 cursor-pointer"
+                      className={`group relative w-full h-40 rounded-xl overflow-hidden border p-2 flex items-center justify-center cursor-pointer ${
+                        isLight
+                          ? "border-zinc-300 bg-zinc-200/60"
+                          : "border-zinc-700/40 bg-zinc-950/40"
+                      }`}
                     >
                       <img
                         src={r.photo}

@@ -1,29 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { hasAdminAccess } from "@/app/lib/adminAuth";
+import { connectDB } from "@/app/lib/mongodb";
 import {
   readStaffsFromDisk,
   type StaffPermissionKey,
   type StaffAccountRecord,
 } from "@/app/api/staffs/route";
-import mongoose from "mongoose";
 
-export const dynamic = "force-dynamic";
-
-const PERMISSION_KEYS: StaffPermissionKey[] = [
+const ALL_PERMISSION_KEYS: StaffPermissionKey[] = [
+  "dashboard",
+  "sales",
   "orders",
   "courier",
   "products",
+  "coupons",
   "customers",
   "users",
   "subscribers",
   "reviews",
+  "staffs",
+  "timeline",
   "settings",
-];
+] as StaffPermissionKey[];
 
 function extractAllowedSections(
-  permissions: Record<StaffPermissionKey, boolean>
+  permissions: Partial<Record<StaffPermissionKey, boolean>>
 ): string[] {
-  return PERMISSION_KEYS.filter((key) => Boolean(permissions[key]));
+  return ALL_PERMISSION_KEYS.filter((key) => Boolean(permissions[key]));
 }
 
 export async function PATCH(
@@ -44,7 +48,11 @@ export async function PATCH(
 
     const existing = await readStaffsFromDisk();
     const matched = existing.find(
-      (s) => s.id === targetId || s.email.toLowerCase() === targetId.toLowerCase()
+      (s) =>
+        String(s.id) === targetId ||
+        String((s as StaffAccountRecord & { _id?: string })._id || "") ===
+          targetId ||
+        s.email.toLowerCase() === targetId.toLowerCase()
     );
 
     if (!matched) {
@@ -54,12 +62,12 @@ export async function PATCH(
       );
     }
 
-    const nextPermissions: Record<StaffPermissionKey, boolean> = {
-      ...matched.permissions,
-    };
+    const nextPermissions = {
+      ...(matched.permissions || {}),
+    } as Record<StaffPermissionKey, boolean>;
 
     if (body?.permissions && typeof body.permissions === "object") {
-      for (const key of PERMISSION_KEYS) {
+      for (const key of ALL_PERMISSION_KEYS) {
         if (typeof body.permissions[key] === "boolean") {
           nextPermissions[key] = body.permissions[key];
         }
@@ -73,8 +81,8 @@ export async function PATCH(
           .map((s: string) => s.trim().toLowerCase())
       );
 
-      for (const key of PERMISSION_KEYS) {
-        nextPermissions[key] = allowedSet.has(key);
+      for (const key of ALL_PERMISSION_KEYS) {
+        nextPermissions[key] = allowedSet.has(key.toLowerCase());
       }
     }
 
@@ -88,15 +96,28 @@ export async function PATCH(
       s.id === matched.id ? updatedStaff : s
     );
 
-    // app/api/staffs/route.ts-এর DB/Disk/Memory persist লজিকের সাথে সামঞ্জস্য রেখে আপডেট
-    if (process.env.MONGODB_URI && mongoose.connection.readyState === 1) {
-      await mongoose.connection.collection("staffaccounts").updateOne(
-        { id: matched.id },
-        { $set: { permissions: nextPermissions, lastActiveAt: updatedStaff.lastActiveAt } }
-      );
+    if (process.env.MONGODB_URI) {
+      try {
+        await connectDB();
+        if (mongoose.connection.readyState === 1 && mongoose.connection.db) {
+          await mongoose.connection.db
+            .collection("staffaccounts")
+            .updateOne(
+              { $or: [{ id: matched.id }, { email: matched.email.toLowerCase() }] },
+              {
+                $set: {
+                  permissions: nextPermissions,
+                  lastActiveAt: updatedStaff.lastActiveAt,
+                },
+              }
+            );
+        }
+      } catch {
+        // fallback to memory/disk if DB is unavailable
+      }
     }
 
-    const { promises as fs } from "fs";
+    const { promises: fs } = await import("fs");
     const path = await import("path");
     const dataDir = path.join(process.cwd(), ".data");
     const staffsFile = path.join(dataDir, "staff-accounts.json");
@@ -110,7 +131,11 @@ export async function PATCH(
 
     try {
       await fs.mkdir(dataDir, { recursive: true });
-      await fs.writeFile(staffsFile, JSON.stringify(updatedList, null, 2), "utf8");
+      await fs.writeFile(
+        staffsFile,
+        JSON.stringify(updatedList, null, 2),
+        "utf8"
+      );
     } catch {
       // ignore if read-only fs
     }

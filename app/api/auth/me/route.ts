@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import dbConnect from "@/lib/db"; // আপনার MongoDB connect হেল্পার পাথ
-import Staff from "@/models/Staff"; // আপনার Staff/User Mongoose মডেল পাথ
-
-export const dynamic = "force-dynamic";
+import { connectDB as dbConnect } from "@/app/lib/mongodb";
+import Staff from "@/app/models/Staff";
 
 function verifySignedSessionToken(
   token: string | undefined,
@@ -38,6 +36,29 @@ function verifySignedSessionToken(
   }
 }
 
+function extractAllowedSections(
+  allowedSectionsRaw: unknown,
+  permissionsRaw: unknown
+): string[] {
+  const fromArray = Array.isArray(allowedSectionsRaw)
+    ? allowedSectionsRaw.filter(
+        (item): item is string => typeof item === "string" && item.trim().length > 0
+      )
+    : [];
+
+  if (fromArray.length > 0) {
+    return Array.from(new Set(fromArray));
+  }
+
+  if (permissionsRaw && typeof permissionsRaw === "object") {
+    return Object.entries(permissionsRaw as Record<string, unknown>)
+      .filter(([, enabled]) => Boolean(enabled))
+      .map(([key]) => key);
+  }
+
+  return [];
+}
+
 export async function GET(req: NextRequest) {
   const authSecret = process.env.AUTH_SECRET?.trim();
   if (!authSecret) {
@@ -70,24 +91,31 @@ export async function GET(req: NextRequest) {
   try {
     await dbConnect();
     const staffDoc = await Staff.findOne({ email: normalizedEmail })
-      .select("role isActive allowedSections")
+      .select("role isActive active allowedSections permissions")
       .lean<{
         role?: string;
         isActive?: boolean;
+        active?: boolean;
         allowedSections?: unknown;
+        permissions?: unknown;
       } | null>();
 
     if (staffDoc) {
       if (typeof staffDoc.role === "string" && staffDoc.role.trim()) {
         role = staffDoc.role.trim();
       }
-      isActive = staffDoc.isActive !== false;
-      allowedSections =
-        isActive && Array.isArray(staffDoc.allowedSections)
-          ? staffDoc.allowedSections.filter(
-              (item): item is string => typeof item === "string"
-            )
-          : [];
+
+      if (typeof staffDoc.isActive === "boolean") {
+        isActive = staffDoc.isActive;
+      } else if (typeof staffDoc.active === "boolean") {
+        isActive = staffDoc.active;
+      } else {
+        isActive = true;
+      }
+
+      allowedSections = isActive
+        ? extractAllowedSections(staffDoc.allowedSections, staffDoc.permissions)
+        : [];
     }
   } catch (error) {
     console.error("GET /api/auth/me DB lookup failed:", error);

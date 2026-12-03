@@ -13,6 +13,14 @@ function normalizePhone(raw: string): string {
   return digits;
 }
 
+function normalizeEmail(raw: string): string {
+  return String(raw || "").trim().toLowerCase();
+}
+
+function isValidEmail(raw: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(raw));
+}
+
 function maskPhone(raw: string): string {
   const clean = normalizePhone(raw);
   if (clean.length < 7) return "***";
@@ -157,19 +165,36 @@ export async function GET(req: NextRequest) {
     const rawOrderId = (searchParams.get("orderId") || "")
       .trim()
       .replace(/^#/, "");
-    const cleanPhone = normalizePhone(searchParams.get("phone") || "");
+    const rawContact = String(
+      searchParams.get("phone") || searchParams.get("email") || ""
+    ).trim();
 
-    if (!rawOrderId || !cleanPhone) {
+    const isEmailLookup = rawContact.includes("@");
+    const cleanEmail = isEmailLookup ? normalizeEmail(rawContact) : "";
+    const cleanPhone = !isEmailLookup ? normalizePhone(rawContact) : "";
+
+    if (!rawOrderId || (!cleanPhone && !cleanEmail)) {
       return NextResponse.json(
         {
           success: false,
-          message: "Order ID and Phone Number are both required.",
+          message:
+            "Order ID and Phone Number or Email are both required.",
         },
         { status: 400 }
       );
     }
 
-    if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
+    if (isEmailLookup) {
+      if (!isValidEmail(cleanEmail)) {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Invalid email address format.",
+          },
+          { status: 400 }
+        );
+      }
+    } else if (!/^01[3-9]\d{8}$/.test(cleanPhone)) {
       return NextResponse.json(
         {
           success: false,
@@ -181,7 +206,10 @@ export async function GET(req: NextRequest) {
 
     await connectDB();
 
-    const queryConditions: Record<string, unknown>[] = [{ orderId: rawOrderId }];
+    const escapedOrderId = rawOrderId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const queryConditions: Record<string, unknown>[] = [
+      { orderId: new RegExp(`^${escapedOrderId}$`, "i") },
+    ];
     if (mongoose.Types.ObjectId.isValid(rawOrderId)) {
       queryConditions.push({ _id: new mongoose.Types.ObjectId(rawOrderId) });
     }
@@ -190,28 +218,36 @@ export async function GET(req: NextRequest) {
       $or: queryConditions,
     })
       .select(
-        "_id orderId customerName phone address items totalAmount deliveryCharge advancePaidAmount codDueAmount status courierName courierTrackingCode createdAt"
+        "_id orderId customerName phone email address items totalAmount deliveryCharge advancePaidAmount codDueAmount status courierName courierTrackingCode createdAt"
       )
       .lean();
 
     const filteredDocs = (candidates || []).filter((doc) => {
-      const docPhone = normalizePhone(String(doc.phone || ""));
-      const docOrderId = String(doc.orderId || "").trim().toLowerCase();
-      const docObjectId = String(doc._id || "").trim().toLowerCase();
+      const docRecord = doc as Record<string, unknown>;
+      const docPhone = normalizePhone(String(docRecord.phone || ""));
+      const docEmail = normalizeEmail(
+        String(docRecord.email || docRecord.customerEmail || "")
+      );
+      const docOrderId = String(docRecord.orderId || "").trim().toLowerCase();
+      const docObjectId = String(docRecord._id || "").trim().toLowerCase();
       const targetId = rawOrderId.toLowerCase();
 
       const idMatched = docOrderId === targetId || docObjectId === targetId;
-      const phoneMatched = docPhone === cleanPhone;
-      return idMatched && phoneMatched;
+      const contactMatched = isEmailLookup
+        ? Boolean(docEmail) && docEmail === cleanEmail
+        : Boolean(docPhone) && docPhone === cleanPhone;
+
+      return idMatched && contactMatched;
     });
 
     const matchedOrders = await Promise.all(
       filteredDocs.map(async (doc) => {
-        const courierName = doc.courierName
-          ? String(doc.courierName)
+        const docRecord = doc as Record<string, unknown>;
+        const courierName = docRecord.courierName
+          ? String(docRecord.courierName)
           : undefined;
-        const courierTrackingCode = doc.courierTrackingCode
-          ? String(doc.courierTrackingCode)
+        const courierTrackingCode = docRecord.courierTrackingCode
+          ? String(docRecord.courierTrackingCode)
           : undefined;
 
         const liveCourierStatus =
@@ -219,30 +255,30 @@ export async function GET(req: NextRequest) {
             ? await fetchLiveCourierStatus(courierName, courierTrackingCode)
             : null;
 
-        const totalAmount = Number(doc.totalAmount) || 0;
+        const totalAmount = Number(docRecord.totalAmount) || 0;
         const deliveryCharge =
-          typeof doc.deliveryCharge === "number"
-            ? Number(doc.deliveryCharge)
+          typeof docRecord.deliveryCharge === "number"
+            ? Number(docRecord.deliveryCharge)
             : undefined;
         const advancePaidAmount =
-          typeof doc.advancePaidAmount === "number"
-            ? Number(doc.advancePaidAmount)
+          typeof docRecord.advancePaidAmount === "number"
+            ? Number(docRecord.advancePaidAmount)
             : deliveryCharge;
         const codDueAmount =
-          typeof doc.codDueAmount === "number"
-            ? Number(doc.codDueAmount)
+          typeof docRecord.codDueAmount === "number"
+            ? Number(docRecord.codDueAmount)
             : typeof advancePaidAmount === "number"
             ? Math.max(0, totalAmount - advancePaidAmount)
             : undefined;
 
         return {
-          _id: String(doc._id),
-          orderId: doc.orderId ? String(doc.orderId) : undefined,
-          customerName: maskCustomerName(String(doc.customerName || "")),
-          maskedPhone: maskPhone(String(doc.phone || "")),
-          maskedAddress: maskAddress(String(doc.address || "")),
-          items: Array.isArray(doc.items)
-            ? doc.items.map((item: Record<string, unknown>) => ({
+          _id: String(docRecord._id),
+          orderId: docRecord.orderId ? String(docRecord.orderId) : undefined,
+          customerName: maskCustomerName(String(docRecord.customerName || "")),
+          maskedPhone: maskPhone(String(docRecord.phone || "")),
+          maskedAddress: maskAddress(String(docRecord.address || "")),
+          items: Array.isArray(docRecord.items)
+            ? docRecord.items.map((item: Record<string, unknown>) => ({
                 name: String(item.name || ""),
                 price: Number(item.price) || 0,
                 quantity: Number(item.quantity) || 1,
@@ -254,13 +290,13 @@ export async function GET(req: NextRequest) {
           deliveryCharge,
           advancePaidAmount,
           codDueAmount,
-          status: String(doc.status || "Pending"),
+          status: String(docRecord.status || "Pending"),
           courierName,
           courierTrackingCode,
           courierTrackingId: courierTrackingCode,
           liveCourierStatus,
-          createdAt: doc.createdAt
-            ? new Date(doc.createdAt as string | Date).toISOString()
+          createdAt: docRecord.createdAt
+            ? new Date(docRecord.createdAt as string | Date).toISOString()
             : undefined,
         };
       })
