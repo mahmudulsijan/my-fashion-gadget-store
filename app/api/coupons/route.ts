@@ -82,6 +82,7 @@ function isCouponActive(coupon: CouponItem): boolean {
   return normalizedStatus === "active" || normalizedStatus === "enabled";
 }
 
+
 export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);

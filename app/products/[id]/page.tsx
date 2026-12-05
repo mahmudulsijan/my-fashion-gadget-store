@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   ShoppingBag,
@@ -339,7 +339,6 @@ function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
 
 function ProductDetailsContent() {
   const params = useParams<{ id: string }>();
-  const router = useRouter();
   const routeId = String(params?.id || "").trim();
 
   const [isMounted, setIsMounted] = useState(false);
@@ -705,17 +704,23 @@ function ProductDetailsContent() {
         });
       }
 
+      const payloadItem = {
+        product: cartItemObj,
+        quantity: safeQty,
+        selectedOption: normalizedSize,
+        selectedColor: normalizedColor,
+      };
+
       localStorage.setItem("maveron_cart", JSON.stringify(current));
 
       try {
         sessionStorage.setItem(
           "maveron_pending_checkout",
-          JSON.stringify({
-            product: cartItemObj,
-            quantity: safeQty,
-            selectedOption: normalizedSize,
-            selectedColor: normalizedColor,
-          })
+          JSON.stringify(payloadItem)
+        );
+        localStorage.setItem(
+          "maveron_pending_checkout",
+          JSON.stringify(payloadItem)
         );
         if (openHomeCartDrawer) {
           sessionStorage.setItem("maveron_open_cart_drawer", "1");
@@ -724,23 +729,8 @@ function ProductDetailsContent() {
         // ignore
       }
 
-      window.dispatchEvent(new Event("maveron_cart_updated"));
-      window.dispatchEvent(
-        new CustomEvent("maveron:cart-updated", {
-          detail: {
-            openDrawer: openHomeCartDrawer,
-            item: {
-              product: cartItemObj,
-              quantity: safeQty,
-              selectedOption: normalizedSize,
-              selectedColor: normalizedColor,
-            },
-          },
-        })
-      );
-
       if (openHomeCartDrawer) {
-        router.push("/?cart=open#cart");
+        window.location.assign("/?cart=open#cart");
       }
       return true;
     } catch {

@@ -933,6 +933,12 @@ export default function HomeStore() {
 
   const [authMode, setAuthMode] = useState<AuthMode>("login");
 
+  const [regStep, setRegStep] = useState<"details" | "otp" | "password">("details");
+  const [regOtpCode, setRegOtpCode] = useState("");
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [forgotStep, setForgotStep] = useState<"email" | "verify_reset">("email");
+  const [forgotOtpCode, setForgotOtpCode] = useState("");
   const [loginIdentifier, setLoginIdentifier] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -1424,7 +1430,7 @@ export default function HomeStore() {
     [readMergedCartFromStorages]
   );
 
-  useEffect(() => {
+useEffect(() => {
     hydrateCartFromStorage(true);
 
     const handleExternalCartSync = (event: Event) => {
@@ -1461,10 +1467,8 @@ export default function HomeStore() {
     };
 
     window.addEventListener("maveron_cart_updated", handleExternalCartSync);
-    window.addEventListener("maveron:cart-updated", handleExternalCartSync);
     window.addEventListener("storage", handleStorageChange);
     window.addEventListener("pageshow", handlePageResume);
-    window.addEventListener("focus", handlePageResume);
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
@@ -1472,13 +1476,8 @@ export default function HomeStore() {
         "maveron_cart_updated",
         handleExternalCartSync
       );
-      window.removeEventListener(
-        "maveron:cart-updated",
-        handleExternalCartSync
-      );
       window.removeEventListener("storage", handleStorageChange);
       window.removeEventListener("pageshow", handlePageResume);
-      window.removeEventListener("focus", handlePageResume);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [hydrateCartFromStorage]);
@@ -2228,42 +2227,51 @@ export default function HomeStore() {
       return;
     }
 
-    setAuthSubmitting(true);
+ setAuthSubmitting(true);
+    setLoginError("");
+    setForgotNotice("");
+
     try {
-      let mailSent = false;
-      try {
-        const res = await fetch("/api/auth/forgot-password", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: cleanEmail }),
-        });
-        const contentType = res.headers.get("content-type") || "";
-        if (contentType.includes("application/json")) {
-          const data = await res.json();
-          if (res.ok && data?.success) {
-            mailSent = true;
-          } else if (res.status !== 404) {
-            setLoginError(
-              data.message ||
-                (lang === "bn"
-                  ? "রিসেট রিকোয়েস্ট পাঠানো যায়নি।"
-                  : "Could not send password reset request.")
-            );
-            return;
-          }
-        }
-      } catch {
-        // ignore network error and allow direct reset below
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+
+      const contentType = res.headers.get("content-type") || "";
+      const data = contentType.includes("application/json")
+        ? await res.json().catch(() => ({}))
+        : {};
+
+      if (!res.ok) {
+        setLoginError(
+          data?.error ||
+            data?.message ||
+            (lang === "bn"
+              ? "রিসেট কোড পাঠানো যায়নি। রাউট বা সার্ভার কনফিগারেশন চেক করুন।"
+              : "Could not send reset code.")
+        );
+        return;
       }
 
       setForgotNotice(
-        mailSent
-          ? lang === "bn"
-            ? `${cleanEmail}-এ রিসেট মেইল পাঠানো হয়েছে। মেইল না পেলে নিচে নতুন পাসওয়ার্ড সেট করুন অথবা Google লগইন ব্যবহার করুন।`
-            : `Reset email requested for ${cleanEmail}. If inbox mail is delayed, set a new password below or sign in with Google.`
-          : lang === "bn"
-          ? `SMTP মেইল সার্ভার কনফিগার না থাকায় ${cleanEmail}-এ সরাসরি নতুন পাসওয়ার্ড সেট করুন অথবা Google দিয়ে লগইন করুন।`
-          : `SMTP mail is not configured yet for ${cleanEmail}. Set a new password directly below or sign in with Google.`
+        data?.message ||
+          (lang === "bn"
+            ? `${cleanEmail}-এ ৬ ডিজিটের ভেরিফিকেশন কোড পাঠানো হয়েছে।`
+            : `A 6-digit verification code has been sent to ${cleanEmail}.`)
+      );
+      setForgotNotice(
+      data?.message ||
+        (lang === "bn"
+          ? `${cleanEmail}-এ ৬ ডিজিটের ভেরিফিকেশন কোড পাঠানো হয়েছে`
+          : `A 6-digit verification code has been sent to ${cleanEmail}.`)
+    );
+    setForgotStep("verify_reset");
+    } catch {
+      setLoginError(
+        lang === "bn"
+          ? "সার্ভারের সাথে সংযোগ করা যায়নি। আবার চেষ্টা করুন।"
+          : "Network error while sending reset code. Please try again."
       );
     } finally {
       setAuthSubmitting(false);
@@ -2348,6 +2356,241 @@ export default function HomeStore() {
     }
   };
 
+  const handleSendSignupOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    const cleanEmail = regEmail.trim().toLowerCase();
+    if (!regName.trim() || !isValidEmail(cleanEmail)) {
+      setLoginError(
+        lang === "bn"
+          ? "সঠিক নাম ও Gmail ঠিকানা দিন।"
+          : "Enter a valid name and Gmail address."
+      );
+      return;
+    }
+
+    setOtpSending(true);
+    try {
+      const res = await fetch("/api/auth/send-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: cleanEmail,
+          name: regName.trim(),
+          purpose: "signup",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setLoginError(
+          data?.message ||
+            (lang === "bn" ? "OTP পাঠানো যায়নি।" : "Failed to send OTP.")
+        );
+        return;
+      }
+      setRegStep("otp");
+      notify(
+        lang === "bn"
+          ? `${cleanEmail}-এ ভেরিফিকেশন কোড পাঠানো হয়েছে!`
+          : `Verification code sent to ${cleanEmail}!`
+      );
+    } catch {
+      setLoginError(
+        lang === "bn"
+          ? "সার্ভারে সংযোগ করা যায়নি।"
+          : "Network error sending OTP."
+      );
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifySignupOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    if (regOtpCode.trim().length < 4) {
+      setLoginError(
+        lang === "bn"
+          ? "Gmail-এ পাওয়া OTP কোডটি দিন।"
+          : "Enter the OTP code sent to your Gmail."
+      );
+      return;
+    }
+
+    setOtpVerifying(true);
+    try {
+      const res = await fetch("/api/auth/verify-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: regEmail.trim().toLowerCase(),
+          otp: regOtpCode.trim(),
+          purpose: "signup",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setLoginError(
+          data?.message ||
+            (lang === "bn"
+              ? "কোডটি সঠিক নয় বা মেয়াদ শেষ।"
+              : "Invalid or expired OTP.")
+        );
+        return;
+      }
+      setRegStep("password");
+      notify(
+        lang === "bn"
+          ? "Gmail ভেরিফাই সম্পন্ন! এখন পাসওয়ার্ড সেট করুন।"
+          : "Gmail verified! Set your password."
+      );
+    } catch {
+      setLoginError(
+        lang === "bn" ? "ভেরিফিকেশন ব্যর্থ হয়েছে।" : "Verification failed."
+      );
+    } finally {
+      setOtpVerifying(false);
+    }
+  };
+
+  const handleSendResetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    const cleanEmail = forgotIdentifier.trim().toLowerCase();
+    if (!isValidEmail(cleanEmail)) {
+      setLoginError(
+        lang === "bn"
+          ? "সঠিক Gmail ঠিকানা দিন।"
+          : "Please enter a valid Gmail address."
+      );
+      return;
+    }
+
+    setAuthSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLoginError(
+          data?.message ||
+            (lang === "bn" ? "কোড পাঠানো যায়নি।" : "Could not send reset code.")
+        );
+        return;
+      }
+      setForgotStep("verify_reset");
+      setForgotNotice(
+        lang === "bn"
+          ? `${cleanEmail}-এ রিসেট কোড পাঠানো হয়েছে। কোড ও নতুন পাসওয়ার্ড দিন।`
+          : `Reset code sent to ${cleanEmail}. Enter the code and a new password.`
+      );
+    } catch {
+      setLoginError(
+        lang === "bn" ? "নেটওয়ার্ক সমস্যা হয়েছে।" : "Network error."
+      );
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleConfirmOtpPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    if (!forgotOtpCode.trim() || resetDirectPassword.length < 6) {
+      setLoginError(
+        lang === "bn"
+          ? "OTP কোড এবং কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন।"
+          : "Enter OTP code and a password of at least 6 characters."
+      );
+      return;
+    }
+    if (resetDirectPassword !== resetDirectConfirm) {
+      setLoginError(
+        lang === "bn" ? "পাসওয়ার্ড দুটি মেলেনি।" : "Passwords do not match."
+      );
+      return;
+    }
+
+setResettingPassword(true);
+    setLoginError("");
+
+    const cleanEmail = forgotIdentifier.trim().toLowerCase();
+    const cleanOtp = forgotOtpCode.trim();
+
+    try {
+      // ধাপ ১: প্রথমে OTP ভেরিফাই করে resetToken নেওয়া
+      const verifyRes = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "verify-otp",
+          email: cleanEmail,
+          code: cleanOtp,
+        }),
+      });
+
+      const verifyContentType = verifyRes.headers.get("content-type") || "";
+      const verifyData = verifyContentType.includes("application/json")
+        ? await verifyRes.json().catch(() => ({}))
+        : {};
+
+      if (!verifyRes.ok) {
+        setLoginError(
+          verifyData?.error ||
+            verifyData?.message ||
+            (lang === "bn" ? "কোড সঠিক নয়!" : "Invalid code or reset failed.")
+        );
+        return;
+      }
+
+      // ধাপ ২: ভেরিফাইড টোকেন দিয়ে নতুন পাসওয়ার্ড রিসেট করা
+      const res = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "reset-password",
+          email: cleanEmail,
+          newPassword: resetDirectPassword,
+          resetToken: verifyData?.resetToken || "",
+        }),
+      });
+
+      const contentType = res.headers.get("content-type") || "";
+      const data = contentType.includes("application/json")
+        ? await res.json().catch(() => ({}))
+        : {};
+
+      if (!res.ok) {
+        setLoginError(
+          data?.error ||
+            data?.message ||
+            (lang === "bn" ? "কোড সঠিক নয়!" : "Invalid code or reset failed.")
+        );
+        return;
+      }
+
+      setLoginIdentifier(forgotIdentifier.trim().toLowerCase());
+      setForgotOtpCode("");
+      setResetDirectPassword("");
+      setResetDirectConfirm("");
+      setForgotStep("email");
+      setAuthMode("login");
+      notify(
+        lang === "bn"
+          ? data?.message || "পাসওয়ার্ড সফলভাবে রিসেট হয়েছে! এখন লগইন করুন।"
+          : data?.message || "Password reset successful! Please sign in."
+      );
+    } catch {
+      setLoginError(
+        lang === "bn" ? "রিসেট ব্যর্থ হয়েছে।" : "Password reset failed."
+      );
+    } finally {
+      setResettingPassword(false);
+    }
+  };
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError("");
@@ -5095,8 +5338,8 @@ export default function HomeStore() {
               <div
                 className={`relative p-5 sm:p-6 border-b ${
                   isLight
-                    ? "bg-gradient-to-br from-white via-zinc-50 to-zinc-200/70 border-zinc-200 text-[#111114]"
-                    : "bg-gradient-to-br from-[#161925] via-[#10121A] to-[#261118] border-zinc-800 text-white"
+                    ? "bg-white border-zinc-200 text-[#111114]"
+                    : "bg-[#121216] border-zinc-800 text-white"
                 }`}
               >
                 <button
@@ -5113,23 +5356,21 @@ export default function HomeStore() {
                 </button>
 
                 <div className="flex items-center gap-4 pr-8">
-                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full p-[2px] bg-gradient-to-tr from-amber-500 via-rose-500 to-sky-500 shrink-0">
-                    <div
-                      className={`w-full h-full rounded-full flex items-center justify-center text-xl sm:text-2xl font-black uppercase ${
-                        isLight
-                          ? "bg-white text-[#111114]"
-                          : "bg-[#09090B] text-white"
-                      }`}
-                    >
-                      {(customerUser.name || "U").charAt(0)}
-                    </div>
+                  <div
+                    className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-xl sm:text-2xl font-black uppercase shrink-0 border-2 ${
+                      isLight
+                        ? "bg-zinc-900 text-white border-zinc-300"
+                        : "bg-zinc-100 text-zinc-950 border-zinc-700"
+                    }`}
+                  >
+                    {(customerUser.name || "U").charAt(0)}
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <p
-                        className={`text-[10px] font-extrabold tracking-[0.2em] uppercase ${t.mutedText}`}
+                        className={`text-[10px] font-bold tracking-[0.18em] uppercase ${t.mutedText}`}
                       >
-                        {lang === "bn" ? "আমার অ্যাকাউন্ট" : "MY ACCOUNT"}
+                        {lang === "bn" ? "আমার অ্যাকাউন্ট" : "MEMBER PROFILE"}
                       </p>
                       {customerUser.provider === "google" &&
                         !customerUser.hasPassword && (
@@ -5326,7 +5567,13 @@ export default function HomeStore() {
                             : "hover:border-zinc-600"
                         }`}
                       >
-                        <div className="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-xs">
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                            isLight
+                              ? "bg-zinc-900 text-white"
+                              : "bg-zinc-100 text-zinc-950"
+                          }`}
+                        >
                           <Package className="w-5 h-5" />
                         </div>
                         <span className={`text-xs font-bold ${t.titleText}`}>
@@ -5879,6 +6126,8 @@ export default function HomeStore() {
                 type="button"
                 onClick={() => {
                   setIsAccountModalOpen(false);
+                  setRegStep("details");
+                  setForgotStep("email");
                   setActiveBottomTab("home");
                 }}
                 aria-label="Close modal"
@@ -5894,48 +6143,36 @@ export default function HomeStore() {
                     alt={BRAND_NAME}
                     loading="lazy"
                     decoding="async"
-                    className="h-12 w-auto object-contain mb-1.5"
+                    className="h-11 w-auto object-contain mb-2"
                     onError={(e) => {
                       (e.currentTarget as HTMLImageElement).style.display =
                         "none";
                     }}
                   />
                   <h2
-                    className={`text-2xl sm:text-[26px] font-serif tracking-[0.22em] leading-tight ${t.headingGradient}`}
+                    className={`text-xl sm:text-2xl font-black tracking-[0.18em] leading-tight ${t.titleText}`}
                   >
                     {BRAND_NAME}
                   </h2>
-                  <div className="w-full max-w-[240px] flex items-center gap-2 mt-1">
-                    <span
-                      className={`h-[1px] flex-1 ${
-                        isLight ? "bg-zinc-300" : "bg-zinc-700"
-                      }`}
-                    />
-                    <span
-                      className={`text-[9px] sm:text-[10px] tracking-[0.22em] font-semibold uppercase whitespace-nowrap ${t.mutedText}`}
-                    >
-                      {BRAND_TAGLINE}
-                    </span>
-                    <span
-                      className={`h-[1px] flex-1 ${
-                        isLight ? "bg-zinc-300" : "bg-zinc-700"
-                      }`}
-                    />
-                  </div>
+                  <p
+                    className={`text-[10px] tracking-[0.16em] font-semibold uppercase mt-1 ${t.mutedText}`}
+                  >
+                    {lang === "bn" ? "মেম্বার পোর্টাল" : "CUSTOMER PORTAL"}
+                  </p>
                 </div>
 
                 <div className="text-center mb-5">
                   {authMode === "login" && (
                     <>
                       <h3
-                        className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
+                        className={`text-lg sm:text-xl font-bold tracking-tight ${t.titleText}`}
                       >
-                        {lang === "bn" ? "স্বাগতম" : "Welcome Back"}
+                        {lang === "bn" ? "অ্যাকাউন্টে লগইন করুন" : "Sign In to Account"}
                       </h3>
                       <p className={`text-xs mt-1 ${t.mutedText}`}>
                         {lang === "bn"
-                          ? "অর্ডার করতে ইমেইল ও পাসওয়ার্ড দিয়ে সাইন ইন করুন"
-                          : "Sign in with your email and password to order"}
+                          ? "অর্ডার ট্র্যাক ও চেকআউট করতে ইমেইল ও পাসওয়ার্ড দিন"
+                          : "Enter your email and password to manage orders & checkout"}
                       </p>
                     </>
                   )}
@@ -5943,16 +6180,32 @@ export default function HomeStore() {
                   {authMode === "register" && (
                     <>
                       <h3
-                        className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
+                        className={`text-lg sm:text-xl font-bold tracking-tight ${t.titleText}`}
                       >
-                        {lang === "bn"
-                          ? "নতুন অ্যাকাউন্ট ও পাসওয়ার্ড তৈরি করুন"
-                          : "Create Account & Password"}
+                        {regStep === "details"
+                          ? lang === "bn"
+                            ? "নতুন অ্যাকাউন্ট তৈরি করুন"
+                            : "Create Your Account"
+                          : regStep === "otp"
+                          ? lang === "bn"
+                            ? "Gmail ভেরিফিকেশন"
+                            : "Verify Your Gmail"
+                          : lang === "bn"
+                          ? "পাসওয়ার্ড সেট করুন"
+                          : "Set Account Password"}
                       </h3>
                       <p className={`text-xs mt-1 ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "আপনার ইমেইল ও পছন্দের পাসওয়ার্ড দিয়ে রেজিস্টার করুন"
-                          : "Register with your email and create a password"}
+                        {regStep === "details"
+                          ? lang === "bn"
+                            ? "ধাপ ১/৩: আপনার নাম ও Gmail ঠিকানা দিন"
+                            : "Step 1 of 3: Enter your name and Gmail address"
+                          : regStep === "otp"
+                          ? lang === "bn"
+                            ? "ধাপ ২/৩: Gmail-এ পাঠানো কোডটি যাচাই করুন"
+                            : "Step 2 of 3: Enter the OTP sent to your Gmail"
+                          : lang === "bn"
+                          ? "ধাপ ৩/৩: অ্যাকাউন্টের জন্য নতুন পাসওয়ার্ড দিন"
+                          : "Step 3 of 3: Create a password to finish registration"}
                       </p>
                     </>
                   )}
@@ -5960,14 +6213,18 @@ export default function HomeStore() {
                   {authMode === "forgot" && (
                     <>
                       <h3
-                        className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
+                        className={`text-lg sm:text-xl font-bold tracking-tight ${t.titleText}`}
                       >
-                        {lang === "bn" ? "পাসওয়ার্ড রিসেট" : "Forgot Password"}
+                        {lang === "bn" ? "পাসওয়ার্ড রিসেট" : "Reset Password"}
                       </h3>
                       <p className={`text-xs mt-1 ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "ইমেইল দিয়ে রিসেট করুন অথবা সরাসরি নতুন পাসওয়ার্ড সেট করুন"
-                          : "Request reset or set a new password directly"}
+                        {forgotStep === "email"
+                          ? lang === "bn"
+                            ? "আপনার রেজিস্টার্ড Gmail-এ ভেরিফিকেশন কোড পাঠান"
+                            : "Send a verification code to your registered Gmail"
+                          : lang === "bn"
+                          ? "Gmail-এ পাওয়া কোড ও নতুন পাসওয়ার্ড দিন"
+                          : "Enter the Gmail code and set a new password"}
                       </p>
                     </>
                   )}
@@ -5976,6 +6233,107 @@ export default function HomeStore() {
                 <div
                   className={`rounded-[22px] p-4 sm:p-5 space-y-3.5 ${t.authPanel}`}
                 >
+                {authMode === "forgot" && (
+  <div className="space-y-3">
+    {forgotStep === "email" ? (
+      <form onSubmit={handleForgotPassword} className="space-y-3">
+        <input
+          type="email"
+          required
+          placeholder={
+            lang === "bn"
+              ? "আপনার রেজিস্টার্ড Gmail দিন *"
+              : "Enter your registered Gmail *"
+          }
+          value={forgotIdentifier}
+          onChange={(e) => setForgotIdentifier(e.target.value)}
+          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
+        />
+
+        <button
+          type="submit"
+          disabled={authSubmitting}
+          className="w-full rounded-xl bg-zinc-950 py-2.5 text-sm font-bold text-white transition hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+        >
+          {authSubmitting
+            ? lang === "bn"
+              ? "কোড পাঠানো হচ্ছে..."
+              : "Sending Code..."
+            : lang === "bn"
+            ? "Gmail-এ রিসেট কোড পাঠান"
+            : "Send Reset Code to Gmail"}
+        </button>
+      </form>
+    ) : (
+      <form onSubmit={handleConfirmOtpPasswordReset} className="space-y-2.5">
+        <input
+          type="text"
+          inputMode="numeric"
+          maxLength={6}
+          required
+          placeholder={
+            lang === "bn"
+              ? "ইমেইলে আসা ৬ ডিজিটের কোড দিন *"
+              : "Enter 6-digit code from email *"
+          }
+          value={forgotOtpCode}
+          onChange={(e) => setForgotOtpCode(e.target.value)}
+          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
+        />
+
+        <input
+          type="password"
+          required
+          placeholder={
+            lang === "bn"
+              ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) *"
+              : "New password (min 6 chars) *"
+          }
+          value={resetDirectPassword}
+          onChange={(e) => setResetDirectPassword(e.target.value)}
+          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
+        />
+
+        <input
+          type="password"
+          required
+          placeholder={
+            lang === "bn"
+              ? "নতুন পাসওয়ার্ড আবার দিন *"
+              : "Confirm new password *"
+          }
+          value={resetDirectConfirm}
+          onChange={(e) => setResetDirectConfirm(e.target.value)}
+          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
+        />
+
+        <button
+          type="submit"
+          disabled={resettingPassword}
+          className="w-full rounded-xl bg-zinc-950 py-2.5 text-sm font-bold text-white transition hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+        >
+          {resettingPassword
+            ? lang === "bn"
+              ? "কোড যাচাই ও রিসেট হচ্ছে..."
+              : "Verifying & Resetting..."
+            : lang === "bn"
+            ? "কোড যাচাই ও পাসওয়ার্ড রিসেট করুন"
+            : "Verify Code & Reset Password"}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setForgotStep("email")}
+          className="w-full text-center text-xs font-medium text-zinc-500 hover:text-zinc-800 cursor-pointer"
+        >
+          {lang === "bn"
+            ? "← ইমেইল পরিবর্তন করুন বা আবার কোড পাঠান"
+            : "← Change email or resend code"}
+        </button>
+      </form>
+    )}
+  </div>
+)}
                   {authMode === "login" && (
                     <form onSubmit={handleStandardLogin} className="space-y-3">
                       <div
@@ -6043,6 +6401,8 @@ export default function HomeStore() {
                           type="button"
                           onClick={() => {
                             setAuthMode("forgot");
+                            setForgotStep("email");
+                            setForgotOtpCode("");
                             setForgotIdentifier(loginIdentifier);
                             setForgotNotice("");
                             setLoginError("");
@@ -6117,6 +6477,8 @@ export default function HomeStore() {
                           type="button"
                           onClick={() => {
                             setAuthMode("register");
+                            setRegStep("details");
+                            setRegOtpCode("");
                             setLoginError("");
                           }}
                           className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
@@ -6128,105 +6490,254 @@ export default function HomeStore() {
                   )}
 
                   {authMode === "register" && (
-                    <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
-                      <div
-                        className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
-                      >
-                        <User className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
-                        <input
-                          type="text"
-                          required
-                          placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
-                          value={regName}
-                          onChange={(e) => setRegName(e.target.value)}
-                          className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
-                        />
-                      </div>
+                    <div className="space-y-3">
+                      {regStep === "details" && (
+                        <form onSubmit={handleSendSignupOtp} className="space-y-2.5">
+                          <div
+                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
+                          >
+                            <User className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
+                            <input
+                              type="text"
+                              required
+                              placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
+                              value={regName}
+                              onChange={(e) => setRegName(e.target.value)}
+                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                            />
+                          </div>
 
-                      <div
-                        className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
-                      >
-                        <Mail className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
-                        <input
-                          type="email"
-                          required
-                          placeholder={
-                            lang === "bn"
-                              ? "ইমেইল ঠিকানা (example@gmail.com)"
-                              : "Email Address (example@gmail.com)"
-                          }
-                          value={regEmail}
-                          onChange={(e) => setRegEmail(e.target.value)}
-                          className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
-                        />
-                      </div>
+                          <div
+                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
+                          >
+                            <Mail className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
+                            <input
+                              type="email"
+                              required
+                              placeholder={
+                                lang === "bn"
+                                  ? "Gmail ঠিকানা (example@gmail.com)"
+                                  : "Gmail Address (example@gmail.com)"
+                              }
+                              value={regEmail}
+                              onChange={(e) => setRegEmail(e.target.value)}
+                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                            />
+                          </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <div
-                          className={`flex items-center rounded-xl px-3 h-10 ${t.authField}`}
-                        >
-                          <input
-                            type="password"
-                            required
-                            placeholder={
-                              lang === "bn" ? "পাসওয়ার্ড" : "Create Password"
-                            }
-                            value={regPassword}
-                            onChange={(e) => setRegPassword(e.target.value)}
-                            className={`w-full bg-transparent text-xs outline-none ${t.titleText}`}
-                          />
-                        </div>
-                        <div
-                          className={`flex items-center rounded-xl px-3 h-10 ${t.authField}`}
-                        >
-                          <input
-                            type="password"
-                            required
-                            placeholder={lang === "bn" ? "কনফার্ম" : "Confirm"}
-                            value={regConfirmPassword}
-                            onChange={(e) =>
-                              setRegConfirmPassword(e.target.value)
-                            }
-                            className={`w-full bg-transparent text-xs outline-none ${t.titleText}`}
-                          />
-                        </div>
-                      </div>
+                          {loginError && (
+                            <p className="text-xs text-rose-500 font-medium">
+                              {loginError}
+                            </p>
+                          )}
 
-                      <label
-                        className={`inline-flex items-center gap-2 text-[11px] cursor-pointer pt-0.5 ${t.bodyText}`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={agreeTerms}
-                          onChange={(e) => setAgreeTerms(e.target.checked)}
-                          className="rounded cursor-pointer"
-                        />
-                        <span>
-                          {lang === "bn"
-                            ? "Terms & Conditions-এ সম্মত আছি"
-                            : "Agree to Terms & Conditions"}
-                        </span>
-                      </label>
-
-                      {loginError && (
-                        <p className="text-xs text-rose-500 font-medium">
-                          {loginError}
-                        </p>
+                          <button
+                            type="submit"
+                            disabled={otpSending}
+                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
+                          >
+                            {otpSending
+                              ? lang === "bn"
+                                ? "কোড পাঠানো হচ্ছে..."
+                                : "Sending Code..."
+                              : lang === "bn"
+                              ? "Gmail-এ OTP কোড পাঠান"
+                              : "Send Gmail Verification Code"}
+                          </button>
+                        </form>
                       )}
 
-                      <button
-                        type="submit"
-                        disabled={authSubmitting}
-                        className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
-                      >
-                        {authSubmitting
-                          ? lang === "bn"
-                            ? "তৈরি হচ্ছে..."
-                            : "Creating..."
-                          : lang === "bn"
-                          ? "পাসওয়ার্ড তৈরি ও সাইন আপ"
-                          : "Create Account"}
-                      </button>
+                      {regStep === "otp" && (
+                       <form onSubmit={handleVerifySignupOtp} className="space-y-2.5">
+                          <div
+                            className={`p-3 rounded-xl text-xs space-y-1 ${t.surfaceAlt}`}
+                          >
+                            <p className={`font-semibold ${t.titleText}`}>
+                              {lang === "bn"
+                                ? "ভেরিফিকেশন কোড পাঠানো হয়েছে:"
+                                : "Verification code sent to:"}
+                            </p>
+                            <p className={t.mutedText}>{regEmail}</p>
+                          </div>
+
+                          <div
+                            className={`flex items-center rounded-xl px-3.5 h-11 ${t.authField}`}
+                          >
+                            <KeyRound
+                              className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
+                            />
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              required
+                              maxLength={6}
+                              placeholder={
+                                lang === "bn"
+                                  ? "৬ সংখ্যার OTP কোড লিখুন"
+                                  : "Enter 6-digit OTP code"
+                              }
+                              value={regOtpCode}
+                              onChange={(e) =>
+                                setRegOtpCode(e.target.value.replace(/\D/g, ""))
+                              }
+                              className={`w-full bg-transparent text-sm font-mono tracking-[0.25em] outline-none ${t.titleText}`}
+                            />
+                          </div> 
+
+                          {loginError && (
+                            <p className="text-xs text-rose-500 font-medium">
+                              {loginError}
+                            </p>
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={otpVerifying}
+                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
+                          >
+                            {otpVerifying
+                              ? lang === "bn"
+                                ? "যাচাই হচ্ছে..."
+                                : "Verifying..."
+                              : lang === "bn"
+                              ? "কোড ভেরিফাই করুন"
+                              : "Verify Code & Continue"}
+                          </button>
+
+                          <div className="flex items-center justify-between text-[11px] pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRegStep("details");
+                                setRegOtpCode("");
+                                setLoginError("");
+                              }}
+                              className={`underline cursor-pointer ${t.mutedText}`}
+                            >
+                              {lang === "bn"
+                                ? "← ইমেইল পরিবর্তন করুন"
+                                : "← Change Gmail"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={otpSending}
+                              onClick={(e) => void handleSendSignupOtp(e)}
+                              className={`font-semibold underline cursor-pointer ${t.titleText}`}
+                            >
+                              {otpSending
+                                ? lang === "bn"
+                                  ? "পাঠানো হচ্ছে..."
+                                  : "Resending..."
+                                : lang === "bn"
+                                ? "আবার কোড পাঠান"
+                                : "Resend Code"}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      {regStep === "password" && (
+                        <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-500">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>
+                              {lang === "bn"
+                                ? `${regEmail} ভেরিফাইড! এবার পাসওয়ার্ড সেট করুন।`
+                                : `${regEmail} verified! Now set your password.`}
+                            </span>
+                          </div>
+
+                          <div
+                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
+                          >
+                            <Lock className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
+                            <input
+                              type={showPassword ? "text" : "password"}
+                              required
+                              minLength={6}
+                              placeholder={
+                                lang === "bn"
+                                  ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+                                  : "Create Password (min 6 chars)"
+                              }
+                              value={regPassword}
+                              onChange={(e) => setRegPassword(e.target.value)}
+                              className={`w-full bg-transparent text-xs sm:text-sm outline-none pr-2 ${t.titleText}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword((s) => !s)}
+                              aria-label="Toggle password visibility"
+                              className={`cursor-pointer shrink-0 ${t.mutedText}`}
+                            >
+                              {showPassword ? (
+                                <Eye className="w-4 h-4" />
+                              ) : (
+                                <EyeOff className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+
+                          <div
+                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
+                          >
+                            <KeyRound
+                              className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
+                            />
+                            <input
+                              type={showPassword ? "text" : "password"}
+                              required
+                              minLength={6}
+                              placeholder={
+                                lang === "bn"
+                                  ? "পাসওয়ার্ড নিশ্চিত করুন"
+                                  : "Confirm Password"
+                              }
+                              value={regConfirmPassword}
+                              onChange={(e) =>
+                                setRegConfirmPassword(e.target.value)
+                              }
+                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                            />
+                          </div>
+
+                          <label
+                            className={`inline-flex items-center gap-2 text-[11px] cursor-pointer pt-0.5 ${t.bodyText}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={agreeTerms}
+                              onChange={(e) => setAgreeTerms(e.target.checked)}
+                              className="rounded cursor-pointer"
+                            />
+                            <span>
+                              {lang === "bn"
+                                ? "Terms & Conditions-এ সম্মত আছি"
+                                : "Agree to Terms & Conditions"}
+                            </span>
+                          </label>
+
+                          {loginError && (
+                            <p className="text-xs text-rose-500 font-medium">
+                              {loginError}
+                            </p>
+                          )}
+
+                          <button
+                            type="submit"
+                            disabled={authSubmitting}
+                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
+                          >
+                            {authSubmitting
+                              ? lang === "bn"
+                                ? "তৈরি হচ্ছে..."
+                                : "Creating Account..."
+                              : lang === "bn"
+                              ? "পাসওয়ার্ড সেট ও সাইন আপ সম্পন্ন করুন"
+                              : "Set Password & Complete Sign Up"}
+                          </button>
+                        </form>
+                      )}
 
                       <p className={`text-center text-xs pt-1 ${t.mutedText}`}>
                         {lang === "bn"
@@ -6236,6 +6747,8 @@ export default function HomeStore() {
                           type="button"
                           onClick={() => {
                             setAuthMode("login");
+                            setRegStep("details");
+                            setRegOtpCode("");
                             setLoginError("");
                           }}
                           className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
@@ -6243,106 +6756,133 @@ export default function HomeStore() {
                           {lang === "bn" ? "লগইন" : "Login"}
                         </button>
                       </p>
-                    </form>
+                    </div>
                   )}
 
-                  {authMode === "forgot" && (
+               {false && authMode === "forgot" && (
                     <div className="space-y-3">
-                      <form
-                        onSubmit={handleForgotPassword}
-                        className="space-y-3"
-                      >
-                        <div
-                          className={`flex items-center rounded-xl px-3.5 h-11 ${t.authField}`}
+                      {forgotStep === "email" ? (
+                        <form
+                          onSubmit={handleSendResetOtp}
+                          className="space-y-3"
                         >
-                          <Mail
-                            className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
-                          />
-                          <input
-                            type="email"
-                            required
-                            placeholder="Email Address"
-                            value={forgotIdentifier}
-                            onChange={(e) => setForgotIdentifier(e.target.value)}
-                            className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
-                          />
-                        </div>
-                        <button
-                          type="submit"
-                          disabled={authSubmitting}
-                          className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-sm transition cursor-pointer ${t.silverCta}`}
-                        >
-                          {authSubmitting
-                            ? lang === "bn"
-                              ? "পাঠানো হচ্ছে..."
-                              : "Sending..."
-                            : lang === "bn"
-                            ? "রিসেট লিংক পাঠান"
-                            : "Send Reset Link"}
-                        </button>
-                      </form>
-
-                      {forgotNotice && (
-                        <div
+                          <div
+                            className={`flex items-center rounded-xl px-3.5 h-11 ${t.authField}`}
+                          >
+                            <Mail
+                              className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
+                            />
+                            <input
+                              type="email"
+                              required
+                              placeholder={
+                                lang === "bn"
+                                  ? "আপনার রেজিস্টার্ড Gmail ঠিকানা"
+                                  : "Your Registered Gmail Address"
+                              }
+                              value={forgotIdentifier}
+                              onChange={(e) => setForgotIdentifier(e.target.value)}
+                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                            />
+                          </div>
+                          
+                          <button
+                            type="submit"
+                            disabled={authSubmitting}
+                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-sm transition cursor-pointer ${t.silverCta}`}
+                          >
+                            {authSubmitting
+                              ? lang === "bn"
+                                ? "কোড পাঠানো হচ্ছে..."
+                                : "Sending Code..."
+                              : lang === "bn"
+                              ? "Gmail-এ রিসেট কোড পাঠান"
+                              : "Send Reset Code to Gmail"}
+                          </button>
+                        </form>
+                      ) : (
+                        <form
+                          onSubmit={handleConfirmOtpPasswordReset}
                           className={`p-3 rounded-xl space-y-2.5 text-xs ${t.surfaceAlt}`}
                         >
-                          <p className="text-emerald-600 dark:text-emerald-400 font-medium">
-                            {forgotNotice}
-                          </p>
-                          <form
-                            onSubmit={handleDirectPasswordReset}
-                            className="space-y-2 pt-1 border-t border-zinc-200 dark:border-zinc-800"
-                          >
-                            <p className={`font-bold ${t.titleText}`}>
-                              {lang === "bn"
-                                ? "সরাসরি নতুন পাসওয়ার্ড সেট করুন:"
-                                : "Set New Password Directly:"}
+                          {forgotNotice && (
+                            <p className="text-emerald-600 dark:text-emerald-400 font-medium">
+                              {forgotNotice}
                             </p>
-                            <input
-                              type="password"
-                              required
-                              minLength={6}
-                              value={resetDirectPassword}
-                              onChange={(e) =>
-                                setResetDirectPassword(e.target.value)
-                              }
-                              placeholder={
-                                lang === "bn"
-                                  ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
-                                  : "New password (min 6 chars)"
-                              }
-                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                            />
-                            <input
-                              type="password"
-                              required
-                              minLength={6}
-                              value={resetDirectConfirm}
-                              onChange={(e) =>
-                                setResetDirectConfirm(e.target.value)
-                              }
-                              placeholder={
-                                lang === "bn"
-                                  ? "কনফার্ম নতুন পাসওয়ার্ড"
-                                  : "Confirm new password"
-                              }
-                              className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                            />
-                            <button
-                              type="submit"
-                              disabled={resettingPassword}
-                              className={`w-full h-9 rounded-xl font-extrabold text-xs cursor-pointer ${t.silverCta}`}
-                            >
-                              {resettingPassword
-                                ? lang === "bn"
-                                  ? "আপডেট হচ্ছে..."
-                                  : "Updating..."
-                                : lang === "bn"
-                                ? "নতুন পাসওয়ার্ড সেভ করুন"
-                                : "Save New Password"}
-                            </button>
-                          </form>
-                        </div>
+                          )}
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            required
+                            maxLength={6}
+                            value={forgotOtpCode}
+                            onChange={(e) =>
+                              setForgotOtpCode(e.target.value.replace(/\D/g, ""))
+                            }
+                            placeholder={
+                              lang === "bn"
+                                ? "Gmail-এ পাওয়া ৬ সংখ্যার কোড"
+                                : "6-digit Gmail verification code"
+                            }
+                            className={`w-full rounded-xl px-3 py-2 text-xs font-mono tracking-[0.2em] outline-none ${t.input}`}
+                          />
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            value={resetDirectPassword}
+                            onChange={(e) =>
+                              setResetDirectPassword(e.target.value)
+                            }
+                            placeholder={
+                              lang === "bn"
+                                ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+                                : "New password (min 6 chars)"
+                            }
+                            className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                          />
+                          <input
+                            type="password"
+                            required
+                            minLength={6}
+                            value={resetDirectConfirm}
+                            onChange={(e) =>
+                              setResetDirectConfirm(e.target.value)
+                            }
+                            placeholder={
+                              lang === "bn"
+                                ? "কনফার্ম নতুন পাসওয়ার্ড"
+                                : "Confirm new password"
+                            }
+                            className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                          />
+                          <button
+                            type="submit"
+                            disabled={resettingPassword}
+                            className={`w-full h-9 rounded-xl font-extrabold text-xs cursor-pointer ${t.silverCta}`}
+                          >
+                            {resettingPassword
+                              ? lang === "bn"
+                                ? "আপডেট হচ্ছে..."
+                                : "Updating..."
+                              : lang === "bn"
+                              ? "পাসওয়ার্ড রিসেট করুন"
+                              : "Reset Password"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setForgotStep("email");
+                              setForgotOtpCode("");
+                              setLoginError("");
+                            }}
+                            className={`w-full text-center text-[11px] underline cursor-pointer ${t.mutedText}`}
+                          >
+                            {lang === "bn"
+                              ? "← ইমেইল পরিবর্তন বা আবার কোড পাঠান"
+                              : "← Change Gmail or Resend Code"}
+                          </button>
+                        </form>
                       )}
 
                       {loginError && (
@@ -6370,6 +6910,8 @@ export default function HomeStore() {
                         type="button"
                         onClick={() => {
                           setAuthMode("login");
+                          setForgotStep("email");
+                          setForgotOtpCode("");
                           setLoginError("");
                         }}
                         className={`w-full text-center text-xs underline underline-offset-4 cursor-pointer ${t.bodyText}`}
@@ -7234,4 +7776,4 @@ export default function HomeStore() {
       )}
     </div>
   );
-}
+  }

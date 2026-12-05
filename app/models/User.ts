@@ -3,11 +3,14 @@ import mongoose, { Schema, Model } from "mongoose";
 export interface IUser {
   name: string;
   email: string;
+  password?: string;
   provider: string;
   district?: string;
   address?: string;
   verified?: boolean;
   lastLoginAt?: Date;
+  resetPasswordToken?: string;
+  resetPasswordExpires?: Date;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -25,6 +28,10 @@ const UserSchema = new Schema<IUser>(
       unique: true,
       lowercase: true,
       trim: true,
+    },
+    password: {
+      type: String,
+      select: false,
     },
     provider: {
       type: String,
@@ -46,6 +53,14 @@ const UserSchema = new Schema<IUser>(
     lastLoginAt: {
       type: Date,
       default: Date.now,
+    },
+    resetPasswordToken: {
+      type: String,
+      select: false,
+    },
+    resetPasswordExpires: {
+      type: Date,
+      select: false,
     },
   },
   { timestamps: true }

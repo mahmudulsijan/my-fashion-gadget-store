@@ -37,6 +37,7 @@ function maskCustomerName(raw: string): string {
   return `${parts[0]} ${parts[parts.length - 1][0]}***`;
 }
 
+
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
