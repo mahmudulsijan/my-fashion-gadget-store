@@ -992,6 +992,9 @@ export default function HomeStore() {
   const [orderError, setOrderError] = useState("");
   const [orderSuccess, setOrderSuccess] = useState(false);
   const [confirmedOrderId, setConfirmedOrderId] = useState<string>("");
+type PaymentModeOption = "advance_cod" | "full_payment";
+
+const [paymentMode, setPaymentMode] = useState<PaymentModeOption>("advance_cod");
 
   // Newsletter State
   const [newsletterEmail, setNewsletterEmail] = useState("");
@@ -1002,55 +1005,53 @@ export default function HomeStore() {
     customerUser?.email && customerUser?.verified
   );
 
-  const t = {
+const t = {
     pageBg: isLight
       ? "bg-[#F4F4F6] text-[#111114] selection:bg-[#111114] selection:text-white"
-      : "bg-[#09090B] text-[#F4F4F5] selection:bg-[#E4E4E7] selection:text-[#09090B]",
+      : "bg-[#09090B] text-[#F4F4F5] selection:bg-white selection:text-[#09090B]",
     headerBg: isLight
       ? "bg-white/95 backdrop-blur-md border-b border-zinc-200"
       : "bg-[#09090B]/95 backdrop-blur-md border-b border-zinc-800",
     surface: isLight
-      ? "bg-white border border-zinc-200/90 shadow-2xs"
-      : "bg-[#121216] border border-zinc-800 shadow-sm",
+      ? "bg-white border border-zinc-200"
+      : "bg-[#121216] border border-zinc-800",
     surfaceAlt: isLight
-      ? "bg-zinc-100/90 border border-zinc-200"
-      : "bg-zinc-900/90 border border-zinc-800",
+      ? "bg-zinc-100 border border-zinc-200/80"
+      : "bg-zinc-900 border border-zinc-800",
     pillBtn: isLight
-      ? "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-300/80"
-      : "bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700/80",
+      ? "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-200"
+      : "bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-800",
     googleBtn: isLight
-      ? "bg-[#FBEBFF] hover:bg-[#F5D9FA] text-[#18181B] border border-pink-200/80 shadow-2xs"
+      ? "bg-white hover:bg-zinc-50 text-zinc-900 border border-zinc-300"
       : "bg-zinc-900 hover:bg-zinc-800 text-white border border-zinc-700",
     titleText: isLight ? "text-[#111114]" : "text-white",
-    headingGradient: isLight
-      ? "bg-gradient-to-r from-[#111114] via-[#27272A] to-[#52525B] bg-clip-text text-transparent"
-      : "bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent",
+    headingGradient: isLight ? "text-[#111114]" : "text-white",
     bodyText: isLight ? "text-zinc-700" : "text-zinc-300",
     mutedText: isLight ? "text-zinc-500" : "text-zinc-400",
     silverCta: isLight
-      ? "bg-gradient-to-b from-[#27272A] via-[#18181B] to-[#09090B] hover:opacity-95 text-white shadow-sm"
-      : "bg-gradient-to-b from-zinc-100 via-zinc-200 to-zinc-400 hover:brightness-105 text-zinc-950 shadow-md",
+      ? "bg-[#111114] hover:bg-zinc-800 text-white"
+      : "bg-white hover:bg-zinc-200 text-[#09090B]",
     chipActive: isLight
-      ? "bg-[#18181B] text-white border-[#18181B]"
-      : "bg-white text-zinc-950 border-white",
+      ? "bg-[#111114] text-white border-[#111114]"
+      : "bg-white text-[#09090B] border-white",
     chipIdle: isLight
-      ? "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 border-zinc-200"
+      ? "bg-white text-zinc-700 hover:bg-zinc-100 border-zinc-200"
       : "bg-zinc-900 text-zinc-300 hover:bg-zinc-800 border-zinc-800",
     input: isLight
-      ? "bg-zinc-100 border border-zinc-300 text-[#111114] placeholder:text-zinc-500 focus:border-zinc-500"
+      ? "bg-zinc-100 border border-zinc-300 text-[#111114] placeholder:text-zinc-500 focus:border-zinc-900"
       : "bg-zinc-900 border border-zinc-700 text-white placeholder:text-zinc-500 focus:border-zinc-400",
     footerBg: isLight
       ? "bg-white text-zinc-700 border-t border-zinc-200"
       : "bg-[#0E0E12] text-zinc-300 border-t border-zinc-800",
     navBg: isLight
-      ? "bg-white/95 backdrop-blur-md border border-zinc-200 shadow-xl"
-      : "bg-[#121216]/95 backdrop-blur-md border border-zinc-800 shadow-2xl",
+      ? "bg-white/95 backdrop-blur-md border border-zinc-200"
+      : "bg-[#121216]/95 backdrop-blur-md border border-zinc-800",
     authCard: isLight
-      ? "bg-white text-[#111114] border border-zinc-200 shadow-2xl"
-      : "bg-[#121216] text-white border border-zinc-800 shadow-2xl",
+      ? "bg-white text-[#111114] border border-zinc-200"
+      : "bg-[#121216] text-white border border-zinc-800",
     authPanel: isLight
       ? "bg-zinc-50 border border-zinc-200"
-      : "bg-[#09090B]/85 border border-zinc-800",
+      : "bg-[#09090B] border border-zinc-800",
     authField: isLight
       ? "bg-zinc-100 border border-zinc-300 text-[#111114] focus-within:border-zinc-900"
       : "bg-zinc-900 border border-zinc-700 text-white focus-within:border-zinc-400",
@@ -3163,6 +3164,29 @@ setResettingPassword(true);
       : paymentMethod === "Nagad"
       ? deliveryConfig.nagadNumber || "01782141520"
       : deliveryConfig.rocketNumber || "015339196489";
+const advanceAmount = advancePayableNow;
+const codDueAmount = Math.max(0, grandTotal - advanceAmount);
+
+const effectivePayableNow =
+  paymentMode === "full_payment" ? grandTotal : advanceAmount;
+const effectiveCodDue =
+  paymentMode === "full_payment" ? 0 : codDueAmount;
+
+const walletDetailsMap: Record<
+  "bKash" | "Nagad" | "Rocket",
+  { label: string; number: string }
+> = {
+  bKash: { label: "bKash", number: deliveryConfig.bkashNumber },
+  Nagad: { label: "Nagad", number: deliveryConfig.nagadNumber },
+  Rocket: { label: "Rocket", number: deliveryConfig.rocketNumber },
+};
+
+const selectedWalletInfo =
+  paymentMethod === "bKash" ||
+  paymentMethod === "Nagad" ||
+  paymentMethod === "Rocket"
+    ? walletDetailsMap[paymentMethod]
+    : null;
 
   // Validate coupon controlled from Admin Panel (/api/coupons/validate)
   const handleApplyCoupon = async () => {
@@ -3811,11 +3835,11 @@ setResettingPassword(true);
         </div>
       )}
 
-      {/* Responsive Hero Banner */}
+    {/* Responsive Hero Banner */}
       <section className="max-w-7xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-8">
         <div
           suppressHydrationWarning
-          className={`relative w-full h-[260px] sm:h-[330px] md:h-[390px] lg:h-[440px] rounded-2xl sm:rounded-3xl overflow-hidden shadow-xl border ${
+          className={`relative w-full h-[270px] sm:h-[340px] md:h-[400px] lg:h-[440px] rounded-xl sm:rounded-2xl overflow-hidden border ${
             isLight
               ? "bg-[#09090B] border-zinc-300"
               : "bg-[#09090B] border-zinc-800"
@@ -3835,131 +3859,128 @@ setResettingPassword(true);
             }}
           />
 
-          <div className="absolute inset-0 z-10 bg-gradient-to-tr from-black/85 via-black/30 to-transparent pointer-events-none" />
+          <div className="absolute inset-0 z-10 bg-gradient-to-t from-black/80 via-black/25 to-transparent pointer-events-none" />
 
-          <div className="relative z-20 h-full w-full flex flex-col justify-end items-start px-4 sm:px-8 md:px-11 pb-4 sm:pb-6 md:pb-8">
-            <div className="flex flex-col items-center text-center gap-1.5 sm:gap-2">
-              <img
-                src={LOGO_SRC}
-                alt={`${BRAND_NAME} Logo`}
-                decoding="sync"
-                className="w-9 h-9 sm:w-11 sm:h-11 md:w-13 md:h-13 object-contain rounded-xl bg-zinc-950/90 p-1.5 border border-white/25 shadow-md"
-                onError={(e) => {
-                  const img = e.currentTarget as HTMLImageElement;
-                  img.style.display = "none";
-                }}
-              />
+          <div className="relative z-20 h-full w-full flex flex-col justify-end items-start px-5 sm:px-9 md:px-12 pb-6 sm:pb-8 md:pb-10">
+            <div className="flex flex-col items-start text-left gap-2 max-w-md">
+              <div className="flex items-center gap-2">
+                <img
+                  src={LOGO_SRC}
+                  alt={`${BRAND_NAME} Logo`}
+                  decoding="sync"
+                  className="w-8 h-8 sm:w-9 sm:h-9 object-contain rounded-lg bg-zinc-950/90 p-1 border border-white/20"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                  }}
+                />
+                <span className="text-[11px] sm:text-xs font-semibold tracking-[0.18em] text-zinc-200 uppercase">
+                  {BRAND_TAGLINE}
+                </span>
+              </div>
 
-              <p
-                suppressHydrationWarning
-                className="text-[10px] sm:text-xs md:text-sm font-bold tracking-[0.16em] sm:tracking-[0.2em] text-white uppercase drop-shadow leading-tight"
-              >
-                {BRAND_TAGLINE}
-              </p>
+              <h1 className="text-xl sm:text-3xl md:text-4xl font-bold tracking-tight text-white leading-tight">
+                {isMounted && lang === "bn"
+                  ? "আধুনিক ফ্যাশন ও দৈনন্দিন গ্যাজেট"
+                  : "Curated Fashion & Everyday Tech"}
+              </h1>
 
               <button
                 type="button"
                 suppressHydrationWarning
                 onClick={() => jumpToCatalog({ cat: "all", sub: "all" })}
-                className="mt-0.5 inline-flex items-center gap-1.5 bg-gradient-to-b from-zinc-100 via-zinc-200 to-zinc-400 hover:brightness-105 active:scale-[0.99] text-zinc-950 text-[11px] sm:text-xs md:text-sm font-extrabold px-4 sm:px-5 py-1.5 sm:py-2 rounded-full shadow-lg border border-white/60 transition cursor-pointer"
+                className="mt-1 inline-flex items-center gap-2 bg-white hover:bg-zinc-100 text-zinc-950 text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-lg transition cursor-pointer"
               >
                 <span suppressHydrationWarning>
-                  {isMounted && lang === "bn" ? "এখনই কিনুন" : "Shop Now"}
+                  {isMounted && lang === "bn" ? "কালেকশন দেখুন" : "Shop Collection"}
                 </span>
-                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Flash Sale Banner */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-10">
-        <div
-          suppressHydrationWarning
-          className={`rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surface}`}
-        >
-          <div className="flex items-start sm:items-center gap-3">
-            <div
-              suppressHydrationWarning
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                isLight
-                  ? "bg-zinc-900 text-white"
-                  : "bg-gradient-to-br from-zinc-200 to-zinc-400 text-zinc-950"
+
+  {/* Flash Sale Banner */}
+      {isMounted && (flashSaleCount > 0 || flashSaleOnly) && (
+        <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-8">
+          <div
+            className={`rounded-xl p-4 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surface}`}
+          >
+            <div className="flex items-start sm:items-center gap-3">
+              <div
+                className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                  isLight
+                    ? "bg-zinc-900 text-white"
+                    : "bg-zinc-900 text-zinc-100 border border-zinc-700"
+                }`}
+              >
+                <Flame className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                      isLight
+                        ? "bg-zinc-900 text-white"
+                        : "bg-white text-zinc-950"
+                    }`}
+                  >
+                    {lang === "bn" ? "ফ্ল্যাশ সেল" : "Flash Sale"}
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>
+                    {lang === "bn"
+                      ? `${flashSaleCount}টি ডিসকাউন্টেড আইটেম`
+                      : `${flashSaleCount} discounted items`}
+                  </span>
+                </div>
+                <h2
+                  className={`text-sm sm:text-base font-bold mt-1 ${t.titleText}`}
+                >
+                  {lang === "bn"
+                    ? "নির্বাচিত প্রোডাক্টে বিশেষ মূল্যছাড় চলছে"
+                    : "Limited-time markdowns across selected items"}
+                </h2>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextFlash = !flashSaleOnly;
+                setFlashSaleOnly(nextFlash);
+                if (nextFlash) {
+                  setShowWishlistOnly(false);
+                  setSortBy("discount");
+                  const el = document.getElementById("catalog-section");
+                  if (el) el.scrollIntoView({ behavior: "smooth" });
+                }
+              }}
+              className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition cursor-pointer shrink-0 ${
+                flashSaleOnly ? t.chipActive : t.pillBtn
               }`}
             >
-              <Flame className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span
-                  suppressHydrationWarning
-                  className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full ${
-                    isLight
-                      ? "bg-zinc-900 text-white"
-                      : "bg-zinc-200 text-zinc-950"
-                  }`}
-                >
-                  {isMounted && lang === "bn" ? "ফ্ল্যাশ সেল" : "Flash Sale"}
-                </span>
-                <span suppressHydrationWarning className={`text-xs ${t.mutedText}`}>
-                  {isMounted
-                    ? lang === "bn"
-                      ? `${flashSaleCount}টি ডিসকাউন্টেড প্রোডাক্ট রয়েছে`
-                      : `${flashSaleCount} discounted items available`
-                    : "0 discounted items available"}
-                </span>
-              </div>
-              <h2
-                suppressHydrationWarning
-                className={`text-sm sm:text-lg font-bold mt-0.5 ${t.titleText}`}
-              >
-                {isMounted && lang === "bn"
-                  ? "বিশেষ ছাড়ে ফ্যাশন, ফুটওয়্যার, বিউটি, গ্যাজেটস ও মোবাইল অ্যাক্সেসরিজ অফার"
-                  : "Special Discounts on Fashion, Footwear, Beauty, Gadgets & Mobile Accessories"}
-              </h2>
-            </div>
+              {flashSaleOnly
+                ? lang === "bn"
+                  ? "সব প্রোডাক্ট দেখুন"
+                  : "Show All Products"
+                : lang === "bn"
+                ? "অফার দেখুন"
+                : "View Offers"}
+            </button>
           </div>
-
-          <button
-            type="button"
-            suppressHydrationWarning
-            onClick={() => {
-              const nextFlash = !flashSaleOnly;
-              setFlashSaleOnly(nextFlash);
-              if (nextFlash) {
-                setShowWishlistOnly(false);
-                setSortBy("discount");
-                const el = document.getElementById("catalog-section");
-                if (el) el.scrollIntoView({ behavior: "smooth" });
-              }
-            }}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer shrink-0 ${
-              isMounted && flashSaleOnly ? t.chipActive : t.pillBtn
-            }`}
-          >
-            {isMounted && flashSaleOnly
-              ? lang === "bn"
-                ? "সব প্রোডাক্ট দেখুন"
-                : "Show All Products"
-              : isMounted && lang === "bn"
-              ? "অফার প্রোডাক্ট দেখুন"
-              : "View Offer Products"}
-          </button>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Attractive Category Cards */}
       <section
         id="categories-section"
         className="max-w-7xl mx-auto px-3 sm:px-4 pb-12"
       >
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between mb-4">
           <div>
-            <p
-              className={`text-[11px] font-bold uppercase tracking-widest ${t.mutedText}`}
-            >
-              {BRAND_NAME} Collections
+            <p className={`text-[11px] font-semibold uppercase tracking-widest ${t.mutedText}`}>
+              {isMounted && lang === "bn" ? "বিভাগসমূহ" : "Departments"}
             </p>
             <h2
               suppressHydrationWarning
@@ -4005,16 +4026,16 @@ setResettingPassword(true);
                     sub: isSelected ? "all" : catItem.subFilter,
                   })
                 }
-                className={`group text-left rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer ${
+                className={`group text-left rounded-xl overflow-hidden transition-colors duration-150 cursor-pointer ${
                   t.surface
                 } ${
                   isSelected
                     ? isLight
-                      ? "border-zinc-900 ring-2 ring-zinc-900/20"
-                      : "border-zinc-200 ring-2 ring-zinc-300/40"
+                      ? "border-zinc-900 ring-1 ring-zinc-900"
+                      : "border-white ring-1 ring-white"
                     : isLight
-                    ? "hover:border-zinc-400 hover:-translate-y-0.5"
-                    : "hover:border-zinc-500 hover:-translate-y-0.5"
+                    ? "hover:border-zinc-400"
+                    : "hover:border-zinc-600"
                 }`}
               >
                 <div className="relative h-28 sm:h-32 w-full bg-zinc-200 dark:bg-zinc-900 overflow-hidden">
@@ -4027,20 +4048,20 @@ setResettingPassword(true);
                   />
                   <span
                     suppressHydrationWarning
-                    className={`absolute top-2.5 right-2.5 z-10 text-[10px] font-bold px-2.5 py-0.5 rounded-full backdrop-blur-xs ${
+                    className={`absolute top-2 right-2 z-10 text-[10px] font-semibold px-2 py-0.5 rounded-md ${
                       isLight
-                        ? "bg-white/90 text-zinc-900 border border-zinc-200"
-                        : "bg-black/80 text-zinc-100 border border-zinc-700"
+                        ? "bg-white/95 text-zinc-900 border border-zinc-200"
+                        : "bg-zinc-950/90 text-zinc-100 border border-zinc-800"
                     }`}
                   >
                     {count} {isMounted && lang === "bn" ? "আইটেম" : "Items"}
                   </span>
                 </div>
-                <div className="p-3 sm:p-3.5 flex items-center justify-between gap-2">
+                <div className="p-3 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p
                       suppressHydrationWarning
-                      className={`text-xs sm:text-sm font-extrabold truncate ${t.titleText}`}
+                      className={`text-xs sm:text-sm font-bold truncate ${t.titleText}`}
                     >
                       {catLabelText(catItem.title)}
                     </p>
@@ -4049,7 +4070,7 @@ setResettingPassword(true);
                     </p>
                   </div>
                   <ArrowRight
-                    className={`w-4 h-4 shrink-0 group-hover:translate-x-1 transition-transform ${t.mutedText}`}
+                    className={`w-4 h-4 shrink-0 group-hover:translate-x-0.5 transition-transform ${t.mutedText}`}
                   />
                 </div>
               </button>
@@ -4266,8 +4287,8 @@ setResettingPassword(true);
           <div
             className={
               viewMode === "grid"
-                ? "grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6"
-                : "space-y-4"
+                ? "grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"
+                : "space-y-3"
             }
           >
             {filteredProducts.map((product, prodIdx) => {
@@ -4308,12 +4329,12 @@ setResettingPassword(true);
                   onMouseLeave={() => setHoveredProductId(null)}
                   className={
                     viewMode === "grid"
-                      ? `group flex flex-col justify-between rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 transition ${t.surface} ${
+                      ? `group flex flex-col justify-between rounded-xl p-2.5 sm:p-3 transition-colors ${t.surface} ${
                           isLight
                             ? "hover:border-zinc-400"
                             : "hover:border-zinc-600"
                         }`
-                      : `group flex flex-col sm:flex-row items-center gap-5 rounded-3xl p-4 transition ${t.surface} ${
+                      : `group flex flex-col sm:flex-row items-center gap-4 rounded-xl p-3.5 transition-colors ${t.surface} ${
                           isLight
                             ? "hover:border-zinc-400"
                             : "hover:border-zinc-600"
@@ -4323,10 +4344,10 @@ setResettingPassword(true);
                   <div
                     className={
                       viewMode === "grid"
-                        ? `relative aspect-square rounded-xl sm:rounded-2xl overflow-hidden w-full p-2 sm:p-3 flex items-center justify-center ${
+                        ? `relative aspect-[4/5] rounded-lg overflow-hidden w-full ${
                             isLight ? "bg-zinc-100" : "bg-zinc-900"
                           }`
-                        : `relative w-full sm:w-44 aspect-square rounded-2xl overflow-hidden shrink-0 p-2 flex items-center justify-center ${
+                        : `relative w-full sm:w-36 aspect-square rounded-lg overflow-hidden shrink-0 ${
                             isLight ? "bg-zinc-100" : "bg-zinc-900"
                           }`
                     }
@@ -4340,101 +4361,69 @@ setResettingPassword(true);
                         key={`${product.id}-${activeImage}`}
                         src={activeImage}
                         alt={product.name}
-                        loading={prodIdx < 3 ? "eager" : "lazy"}
+                        loading={prodIdx < 4 ? "eager" : "lazy"}
                         decoding="async"
-                        className="w-full h-full object-contain group-hover:scale-105 transition duration-300"
+                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       />
                     </Link>
 
-                    <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-10 flex flex-wrap items-center gap-1 max-w-[72%]">
+                    <div className="absolute top-2 left-2 z-10 flex items-center gap-1">
                       {discountPct && (
-                        <span
-                          className={`text-[10px] sm:text-[11px] font-extrabold px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full ${
-                            isFilteredCollectionView || product.flashSale?.enabled
-                              ? "bg-rose-600 text-white"
-                              : isLight
-                              ? "bg-zinc-900 text-white"
-                              : "bg-zinc-200 text-zinc-950"
-                          }`}
-                        >
+                        <span className="bg-zinc-950/90 text-white text-[10px] font-semibold px-2 py-0.5 rounded-md">
                           -{discountPct}%
                         </span>
                       )}
-
-                      {product.badge && !isFilteredCollectionView && (
-                        <span className="hidden sm:inline-flex bg-black/80 text-zinc-100 text-[11px] font-semibold px-2.5 py-1 rounded-full">
-                          {product.badge}
-                        </span>
-                      )}
-
-                      {!isFilteredCollectionView && (
-                        <span
-                          suppressHydrationWarning
-                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            isOutOfStock
-                              ? "bg-rose-600 text-white"
-                              : isLight
-                              ? "hidden sm:inline-flex bg-white/90 text-zinc-900 border border-zinc-200"
-                              : "hidden sm:inline-flex bg-zinc-900/90 text-zinc-200 border border-zinc-700"
-                          }`}
-                        >
-                          {isOutOfStock
-                            ? isMounted && lang === "bn"
-                              ? "স্টক শেষ"
-                              : "Out of Stock"
-                            : isMounted && lang === "bn"
-                            ? "স্টকে আছে"
-                            : "Stock Available"}
+                      {isOutOfStock && (
+                        <span className="bg-rose-600 text-white text-[10px] font-semibold px-2 py-0.5 rounded-md">
+                          {isMounted && lang === "bn" ? "স্টক শেষ" : "Sold Out"}
                         </span>
                       )}
                     </div>
 
-                    <div className="absolute top-2 right-2 sm:top-3 sm:right-3 z-10 flex flex-col gap-1.5">
+                    <div className="absolute top-2 right-2 z-10 flex flex-col gap-1">
                       <button
                         type="button"
                         onClick={() => toggleWishlist(product)}
                         aria-label="Wishlist"
-                        className={`w-7 h-7 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition cursor-pointer ${
+                        className={`w-7 h-7 rounded-md flex items-center justify-center transition cursor-pointer ${
                           isLight
-                            ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100 shadow-2xs"
-                            : "bg-zinc-900/95 border border-zinc-700 hover:bg-zinc-800"
+                            ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100"
+                            : "bg-zinc-950/90 border border-zinc-800 hover:bg-zinc-900"
                         }`}
                       >
                         <Heart
-                          className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${
+                          className={`w-3.5 h-3.5 ${
                             isLiked ? "fill-rose-500 text-rose-500" : t.mutedText
                           }`}
                         />
                       </button>
 
-                      {!isFilteredCollectionView && (
-                        <button
-                          type="button"
-                          onClick={() => setQuickViewProduct(product)}
-                          aria-label="Quick View"
-                          className={`hidden sm:flex w-9 h-9 rounded-full items-center justify-center transition cursor-pointer ${
-                            isLight
-                              ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100"
-                              : "bg-zinc-900/95 border border-zinc-700 hover:bg-zinc-800"
-                          }`}
-                        >
-                          <Eye className={`w-4 h-4 ${t.mutedText}`} />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setQuickViewProduct(product)}
+                        aria-label="Quick View"
+                        className={`hidden sm:flex w-7 h-7 rounded-md items-center justify-center transition cursor-pointer ${
+                          isLight
+                            ? "bg-white/95 border border-zinc-200 hover:bg-zinc-100"
+                            : "bg-zinc-950/90 border border-zinc-800 hover:bg-zinc-900"
+                        }`}
+                      >
+                        <Eye className={`w-3.5 h-3.5 ${t.mutedText}`} />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex-1 flex flex-col justify-between w-full pt-2.5 sm:pt-0 px-0.5 sm:px-2">
+                  <div className="flex-1 flex flex-col justify-between w-full pt-2.5 sm:pt-3">
                     <div>
                       <div className="flex items-center justify-between gap-2">
                         <span
-                          className={`text-[10px] sm:text-[11px] font-bold uppercase tracking-wider truncate ${t.mutedText}`}
+                          className={`text-[10px] font-semibold uppercase tracking-wider truncate ${t.mutedText}`}
                         >
                           {catLabelText(product.subCategory)}
                         </span>
                         {productReviews.length > 0 && (
                           <span
-                            className={`inline-flex items-center gap-0.5 text-[10px] sm:text-[11px] font-bold shrink-0 ${t.titleText}`}
+                            className={`inline-flex items-center gap-0.5 text-[10px] font-semibold shrink-0 ${t.titleText}`}
                           >
                             <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
                             {(
@@ -4442,8 +4431,7 @@ setResettingPassword(true);
                                 (acc, r) => acc + r.rating,
                                 0
                               ) / productReviews.length
-                            ).toFixed(1)}{" "}
-                            ({productReviews.length})
+                            ).toFixed(1)}
                           </span>
                         )}
                       </div>
@@ -4451,129 +4439,31 @@ setResettingPassword(true);
                       <Link
                         href={`/products/${product.id}`}
                         onClick={rememberCurrentScroll}
-                        className={`font-bold text-xs sm:text-base lg:text-lg mt-0.5 leading-snug line-clamp-2 block ${t.titleText} ${
-                          isLight
-                            ? "hover:text-zinc-600"
-                            : "hover:text-zinc-300"
-                        }`}
+                        className={`font-semibold text-xs sm:text-sm mt-1 leading-snug line-clamp-1 block ${t.titleText} hover:underline`}
                       >
                         {product.name}
                       </Link>
 
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-1">
-                        <span
-                          className={`text-sm sm:text-base font-extrabold ${
-                            isFilteredCollectionView && isLight
-                              ? "text-rose-600"
-                              : t.titleText
-                          }`}
-                        >
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span className={`text-sm font-bold ${t.titleText}`}>
                           ৳{product.price}
                         </span>
                         {product.oldPrice && product.oldPrice > product.price && (
                           <span
-                            className={`text-[11px] sm:text-xs line-through ${t.mutedText}`}
+                            className={`text-[11px] line-through ${t.mutedText}`}
                           >
                             ৳{product.oldPrice}
                           </span>
                         )}
                       </div>
-
-                      {isFilteredCollectionView && (
-                        <div className="mt-1.5 flex items-center justify-between text-[10px] sm:text-[11px]">
-                          <span className="font-semibold text-emerald-500">
-                            {isMounted && lang === "bn"
-                              ? "ক্যাশ অন ডেলিভারি"
-                              : "Cash on Delivery"}
-                          </span>
-                          <span className={t.mutedText}>
-                            {isOutOfStock
-                              ? isMounted && lang === "bn"
-                                ? "স্টক শেষ"
-                                : "Out of stock"
-                              : isMounted && lang === "bn"
-                              ? "২-৩ দিনে"
-                              : "In 2–3 days"}
-                          </span>
-                        </div>
-                      )}
-
-                      {!isFilteredCollectionView &&
-                        product.category === "fashion" &&
-                        product.sizes &&
-                        product.sizes.length > 0 && (
-                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                            <span className={`text-xs mr-1 ${t.mutedText}`}>
-                              {isMounted && lang === "bn" ? "সাইজ:" : "Size:"}
-                            </span>
-                            {product.sizes.map((size) => (
-                              <button
-                                key={size}
-                                type="button"
-                                onClick={() =>
-                                  setSelectedSizes({
-                                    ...selectedSizes,
-                                    [product.id]: size,
-                                  })
-                                }
-                                className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                                  (selectedSizes[product.id] ||
-                                    product.sizes?.[0]) === size
-                                    ? t.chipActive
-                                    : t.chipIdle
-                                }`}
-                              >
-                                {size}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                      {product.colors && product.colors.length > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1 sm:gap-1.5">
-                          <span
-                            className={`text-[11px] sm:text-xs mr-0.5 ${t.mutedText}`}
-                          >
-                            {isMounted && lang === "bn" ? "কালার:" : "Color:"}
-                          </span>
-                          {product.colors.map((col) => (
-                            <button
-                              key={col}
-                              type="button"
-                              onClick={() =>
-                                setSelectedColors((prev) => ({
-                                  ...prev,
-                                  [product.id]: col,
-                                }))
-                              }
-                              className={`px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold border transition cursor-pointer ${
-                                (selectedColors[product.id] ||
-                                  product.colors?.[0]) === col
-                                  ? t.chipActive
-                                  : t.chipIdle
-                              }`}
-                            >
-                              {col}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {!isFilteredCollectionView && product.specs && (
-                        <p
-                          className={`mt-2 text-xs px-3 py-1.5 rounded-lg font-medium truncate ${t.surfaceAlt} ${t.mutedText}`}
-                        >
-                          {product.specs}
-                        </p>
-                      )}
                     </div>
 
-                    <div className="pt-3 sm:pt-4 flex items-center gap-1.5 sm:gap-2">
+                    <div className="pt-2.5 flex items-center gap-1.5">
                       <button
                         type="button"
                         disabled={isOutOfStock}
                         onClick={() => addToCart(product)}
-                        className={`flex-1 disabled:opacity-45 text-[11px] sm:text-sm font-extrabold py-2 sm:py-2.5 px-2.5 sm:px-4 rounded-xl transition cursor-pointer disabled:cursor-not-allowed ${t.silverCta}`}
+                        className={`flex-1 disabled:opacity-45 text-xs font-semibold py-2 px-3 rounded-lg transition cursor-pointer disabled:cursor-not-allowed ${t.silverCta}`}
                       >
                         {isOutOfStock
                           ? isMounted && lang === "bn"
@@ -4583,15 +4473,13 @@ setResettingPassword(true);
                           ? "কার্টে যোগ করুন"
                           : "Add to Cart"}
                       </button>
-                      {!isFilteredCollectionView && (
-                        <Link
-                          href={`/products/${product.id}`}
-                          onClick={rememberCurrentScroll}
-                          className={`text-xs sm:text-sm font-semibold py-2.5 px-3.5 rounded-xl transition cursor-pointer text-center ${t.pillBtn}`}
-                        >
-                          {isMounted && lang === "bn" ? "বিস্তারিত" : "Details"}
-                        </Link>
-                      )}
+                      <Link
+                        href={`/products/${product.id}`}
+                        onClick={rememberCurrentScroll}
+                        className={`text-xs font-semibold py-2 px-2.5 rounded-lg transition cursor-pointer ${t.pillBtn}`}
+                      >
+                        {isMounted && lang === "bn" ? "দেখুন" : "View"}
+                      </Link>
                     </div>
                   </div>
                 </div>
@@ -4657,22 +4545,22 @@ setResettingPassword(true);
         )}
       </section>
 
-      {/* Promotional Banner */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-12">
+{/* Promotional Banner */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-10">
         <div
           suppressHydrationWarning
-          className={`rounded-3xl p-6 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 ${t.surface}`}
+          className={`rounded-xl p-5 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-5 ${t.surface}`}
         >
-          <div className="space-y-2 max-w-xl">
+          <div className="space-y-1.5 max-w-xl">
             <h3
               suppressHydrationWarning
-              className={`text-2xl sm:text-3xl font-bold ${t.titleText}`}
+              className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
             >
               {isMounted && lang === "bn"
                 ? "আপনার স্টাইল, ফুটওয়্যার, বিউটি ও স্মার্ট টেক আপগ্রেড করুন"
                 : "Upgrade Your Style, Footwear, Beauty & Tech"}
             </h3>
-            <p suppressHydrationWarning className={`text-sm ${t.mutedText}`}>
+            <p suppressHydrationWarning className={`text-xs sm:text-sm ${t.mutedText}`}>
               {isMounted && lang === "bn"
                 ? "পার্সেল হাতে পেয়ে চেক করে মূল্য পরিশোধ করার সুবিধাসহ দ্রুত হোম ডেলিভারি।"
                 : "Fast doorstep delivery across Bangladesh with COD, bKash, Nagad & Rocket."}
@@ -4682,7 +4570,7 @@ setResettingPassword(true);
             type="button"
             suppressHydrationWarning
             onClick={() => jumpToCatalog({ sort: "discount" })}
-            className={`text-sm font-extrabold px-6 py-3 rounded-xl shrink-0 transition cursor-pointer ${t.silverCta}`}
+            className={`text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-lg shrink-0 transition cursor-pointer ${t.silverCta}`}
           >
             {isMounted && lang === "bn" ? "অফার দেখুন" : "Explore Deals"}
           </button>
@@ -4690,21 +4578,21 @@ setResettingPassword(true);
       </section>
 
       {/* Why Choose Us */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-12">
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-10">
         <h2
           suppressHydrationWarning
-          className={`text-xl sm:text-2xl font-bold tracking-tight mb-5 ${t.titleText}`}
+          className={`text-lg sm:text-xl font-bold tracking-tight mb-4 ${t.titleText}`}
         >
           {isMounted && lang === "bn"
             ? `কেন ${BRAND_NAME} বেছে নেবেন`
             : `Why Choose ${BRAND_NAME}`}
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           <div
             suppressHydrationWarning
-            className={`p-5 rounded-2xl flex items-start gap-3.5 ${t.surface}`}
+            className={`p-4 sm:p-5 rounded-xl flex items-start gap-3.5 ${t.surface}`}
           >
-            <ShieldCheck className={`w-6 h-6 shrink-0 mt-0.5 ${t.titleText}`} />
+            <ShieldCheck className={`w-5 h-5 shrink-0 mt-0.5 ${t.titleText}`} />
             <div>
               <h4
                 suppressHydrationWarning
@@ -4716,7 +4604,7 @@ setResettingPassword(true);
               </h4>
               <p
                 suppressHydrationWarning
-                className={`text-xs mt-1 ${t.mutedText}`}
+                className={`text-xs mt-1 leading-relaxed ${t.mutedText}`}
               >
                 {isMounted && lang === "bn"
                   ? "মান যাচাইকৃত ফ্যাশন, ফুটওয়্যার, বিউটি, গ্যাজেট ও মোবাইল অ্যাক্সেসরিজ।"
@@ -4727,9 +4615,9 @@ setResettingPassword(true);
 
           <div
             suppressHydrationWarning
-            className={`p-5 rounded-2xl flex items-start gap-3.5 ${t.surface}`}
+            className={`p-4 sm:p-5 rounded-xl flex items-start gap-3.5 ${t.surface}`}
           >
-            <Truck className={`w-6 h-6 shrink-0 mt-0.5 ${t.titleText}`} />
+            <Truck className={`w-5 h-5 shrink-0 mt-0.5 ${t.titleText}`} />
             <div>
               <h4
                 suppressHydrationWarning
@@ -4741,7 +4629,7 @@ setResettingPassword(true);
               </h4>
               <p
                 suppressHydrationWarning
-                className={`text-xs mt-1 ${t.mutedText}`}
+                className={`text-xs mt-1 leading-relaxed ${t.mutedText}`}
               >
                 {isMounted && lang === "bn"
                   ? "ময়মনসিংহ থেকে সারা বাংলাদেশে নির্ভরযোগ্য কুরিয়ার ডেলিভারি সুবিধা।"
@@ -4752,9 +4640,9 @@ setResettingPassword(true);
 
           <div
             suppressHydrationWarning
-            className={`p-5 rounded-2xl flex items-start gap-3.5 ${t.surface}`}
+            className={`p-4 sm:p-5 rounded-xl flex items-start gap-3.5 ${t.surface}`}
           >
-            <Sparkles className={`w-6 h-6 shrink-0 mt-0.5 ${t.titleText}`} />
+            <Sparkles className={`w-5 h-5 shrink-0 mt-0.5 ${t.titleText}`} />
             <div>
               <h4
                 suppressHydrationWarning
@@ -4766,7 +4654,7 @@ setResettingPassword(true);
               </h4>
               <p
                 suppressHydrationWarning
-                className={`text-xs mt-1 ${t.mutedText}`}
+                className={`text-xs mt-1 leading-relaxed ${t.mutedText}`}
               >
                 {isMounted && lang === "bn"
                   ? "ডেলিভারি রাইডারের সামনে পার্সেল দেখে বুঝে নেওয়ার সুবিধা।"
@@ -4777,138 +4665,127 @@ setResettingPassword(true);
         </div>
       </section>
 
-      {/* Real Customer Reviews Only (Approved only) */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-12">
+{/* Promotional Banner */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-10">
         <div
           suppressHydrationWarning
-          className={`rounded-3xl p-5 sm:p-8 space-y-6 ${t.surface}`}
+          className={`rounded-xl p-5 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-5 ${t.surface}`}
         >
-          <div className="flex items-center justify-between">
-            <h2
-              suppressHydrationWarning
-              className={`text-xl font-bold ${t.titleText}`}
-            >
-              {isMounted && lang === "bn"
-                ? "কাস্টমার রিভিউ"
-                : "Customer Reviews"}
-            </h2>
-            <span suppressHydrationWarning className={`text-xs ${t.mutedText}`}>
-              {isMounted
-                ? `${reviews.length} ${
-                    lang === "bn"
-                      ? "টি রিভিউ"
-                      : reviews.length === 1
-                      ? "review"
-                      : "reviews"
-                  }`
-                : ""}
-            </span>
-          </div>
-
-          {reviews.length === 0 ? (
-            <p className={`text-xs sm:text-sm py-4 ${t.mutedText}`}>
-              {isMounted && lang === "bn"
-                ? "এখনো কোনো অনুমোদিত রিভিউ নেই।"
-                : "No approved reviews yet."}
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {reviews.map((rev) => (
-                <div
-                  key={rev.id}
-                  className={`p-4 rounded-2xl space-y-2.5 ${t.surfaceAlt}`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className={`text-xs font-bold ${t.titleText}`}>
-                      {rev.name}
-                    </span>
-                    <span className="flex items-center gap-0.5 text-amber-400">
-                      {Array.from({ length: rev.rating }).map((_, i) => (
-                        <Star
-                          key={i}
-                          className="w-3.5 h-3.5 fill-amber-400 text-amber-400"
-                        />
-                      ))}
-                    </span>
-                  </div>
-                  <p className={`text-xs leading-relaxed ${t.bodyText}`}>
-                    {rev.comment}
-                  </p>
-                  {rev.photo && (
-                    <div className="aspect-video w-full rounded-xl overflow-hidden bg-zinc-800 border border-zinc-700/50">
-                      <img
-                        src={rev.photo}
-                        alt={`${rev.name} product review`}
-                        loading="lazy"
-                        decoding="async"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Newsletter Subscription */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-14">
-        <div
-          suppressHydrationWarning
-          className={`rounded-3xl p-5 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6 ${t.surface}`}
-        >
-          <div className="space-y-1 max-w-md">
+          <div className="space-y-1.5 max-w-xl">
             <h3
               suppressHydrationWarning
-              className={`text-lg sm:text-xl font-bold ${t.titleText}`}
+              className={`text-xl sm:text-2xl font-bold tracking-tight ${t.titleText}`}
             >
               {isMounted && lang === "bn"
-                ? `নতুন কালেকশন ও অফারের আপডেট পান (${BRAND_NAME})`
-                : `Stay Updated with ${BRAND_NAME}`}
+                ? "আপনার স্টাইল, ফুটওয়্যার, বিউটি ও স্মার্ট টেক আপগ্রেড করুন"
+                : "Upgrade Your Style, Footwear, Beauty & Tech"}
             </h3>
-            <p
-              suppressHydrationWarning
-              className={`text-xs sm:text-sm ${t.mutedText}`}
-            >
+            <p suppressHydrationWarning className={`text-xs sm:text-sm ${t.mutedText}`}>
               {isMounted && lang === "bn"
-                ? "নতুন ফ্যাশন, ফুটওয়্যার, বিউটি ও গ্যাজেট অফারের খবর সবার আগে পেতে ইমেইল দিন।"
-                : "Get notified about new fashion, footwear, beauty, gadgets, and mobile accessories offers."}
+                ? "পার্সেল হাতে পেয়ে চেক করে মূল্য পরিশোধ করার সুবিধাসহ দ্রুত হোম ডেলিভারি।"
+                : "Fast doorstep delivery across Bangladesh with COD, bKash, Nagad & Rocket."}
             </p>
           </div>
-
-          <form
-            onSubmit={handleNewsletterSubmit}
-            className="flex flex-col sm:flex-row gap-2.5 w-full md:w-auto"
+          <button
+            type="button"
+            suppressHydrationWarning
+            onClick={() => jumpToCatalog({ sort: "discount" })}
+            className={`text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-lg shrink-0 transition cursor-pointer ${t.silverCta}`}
           >
-            <input
-              type="email"
-              required
-              value={newsletterEmail}
-              onChange={(e) => setNewsletterEmail(e.target.value)}
-              placeholder={
-                isMounted && lang === "bn"
-                  ? "আপনার ইমেইল লিখুন"
-                  : "Enter your email address"
-              }
-              className={`rounded-xl px-4 py-2.5 text-sm outline-none sm:w-64 ${t.input}`}
-            />
-            <button
-              type="submit"
-              className={`text-sm font-extrabold px-5 py-2.5 rounded-xl transition cursor-pointer ${t.silverCta}`}
-            >
-              {isMounted && lang === "bn" ? "সাবস্ক্রাইব" : "Subscribe"}
-            </button>
-          </form>
+            {isMounted && lang === "bn" ? "অফার দেখুন" : "Explore Deals"}
+          </button>
         </div>
-        {newsletterStatus && (
-          <p className="text-xs text-emerald-500 font-medium mt-2 px-2">
-            {newsletterStatus}
-          </p>
-        )}
       </section>
 
-      {/* Professional Footer */}
+      {/* Why Choose Us */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-4 pb-10">
+        <h2
+          suppressHydrationWarning
+          className={`text-lg sm:text-xl font-bold tracking-tight mb-4 ${t.titleText}`}
+        >
+          {isMounted && lang === "bn"
+            ? `কেন ${BRAND_NAME} বেছে নেবেন`
+            : `Why Choose ${BRAND_NAME}`}
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          <div
+            suppressHydrationWarning
+            className={`p-4 sm:p-5 rounded-xl flex items-start gap-3.5 ${t.surface}`}
+          >
+            <ShieldCheck className={`w-5 h-5 shrink-0 mt-0.5 ${t.titleText}`} />
+            <div>
+              <h4
+                suppressHydrationWarning
+                className={`font-bold text-sm ${t.titleText}`}
+              >
+                {isMounted && lang === "bn"
+                  ? "১০০% অরিজিনাল ও যাচাইকৃত পণ্য"
+                  : "100% Authentic Products"}
+              </h4>
+              <p
+                suppressHydrationWarning
+                className={`text-xs mt-1 leading-relaxed ${t.mutedText}`}
+              >
+                {isMounted && lang === "bn"
+                  ? "মান যাচাইকৃত ফ্যাশন, ফুটওয়্যার, বিউটি, গ্যাজেট ও মোবাইল অ্যাক্সেসরিজ।"
+                  : "Verified Men's & Women's Fashion, Footwear, Beauty, Gadgets & Mobile Accessories."}
+              </p>
+            </div>
+          </div>
+
+          <div
+            suppressHydrationWarning
+            className={`p-4 sm:p-5 rounded-xl flex items-start gap-3.5 ${t.surface}`}
+          >
+            <Truck className={`w-5 h-5 shrink-0 mt-0.5 ${t.titleText}`} />
+            <div>
+              <h4
+                suppressHydrationWarning
+                className={`font-bold text-sm ${t.titleText}`}
+              >
+                {isMounted && lang === "bn"
+                  ? "সারা দেশে ক্যাশ অন ডেলিভারি"
+                  : "Nationwide Cash on Delivery"}
+              </h4>
+              <p
+                suppressHydrationWarning
+                className={`text-xs mt-1 leading-relaxed ${t.mutedText}`}
+              >
+                {isMounted && lang === "bn"
+                  ? "ময়মনসিংহ থেকে সারা বাংলাদেশে নির্ভরযোগ্য কুরিয়ার ডেলিভারি সুবিধা।"
+                  : "Reliable courier dispatch from Mymensingh to every district in Bangladesh."}
+              </p>
+            </div>
+          </div>
+
+          <div
+            suppressHydrationWarning
+            className={`p-4 sm:p-5 rounded-xl flex items-start gap-3.5 ${t.surface}`}
+          >
+            <Sparkles className={`w-5 h-5 shrink-0 mt-0.5 ${t.titleText}`} />
+            <div>
+              <h4
+                suppressHydrationWarning
+                className={`font-bold text-sm ${t.titleText}`}
+              >
+                {isMounted && lang === "bn"
+                  ? "ওপেন পার্সেল চেক ও এক্সচেঞ্জ"
+                  : "Open Parcel Check & Easy Exchange"}
+              </h4>
+              <p
+                suppressHydrationWarning
+                className={`text-xs mt-1 leading-relaxed ${t.mutedText}`}
+              >
+                {isMounted && lang === "bn"
+                  ? "ডেলিভারি রাইডারের সামনে পার্সেল দেখে বুঝে নেওয়ার সুবিধা।"
+                  : "Quick doorstep delivery with parcel inspection and easy size exchange."}
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    {/* Professional Footer */}
       <footer
         id="footer-section"
         suppressHydrationWarning
@@ -4924,15 +4801,14 @@ setResettingPassword(true);
               <img
                 src={LOGO_SRC}
                 alt={BRAND_NAME}
-                loading="lazy"
                 decoding="async"
-                className="h-9 w-auto object-contain rounded-md"
+                className="h-8 w-auto object-contain rounded-lg"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).style.display = "none";
                 }}
               />
               <h3
-                className={`font-black text-lg tracking-wider leading-none ${t.titleText}`}
+                className={`font-bold text-lg tracking-wider leading-none ${t.titleText}`}
               >
                 {BRAND_NAME}
               </h3>
@@ -4960,7 +4836,7 @@ setResettingPassword(true);
                   <button
                     type="button"
                     onClick={() => jumpToCatalog({ sub: catName })}
-                    className={`cursor-pointer ${
+                    className={`transition cursor-pointer ${
                       isLight ? "hover:text-zinc-950" : "hover:text-white"
                     }`}
                   >
@@ -4990,7 +4866,7 @@ setResettingPassword(true);
                 <Link
                   href="/policies"
                   onClick={rememberCurrentScroll}
-                  className={`underline underline-offset-4 ${
+                  className={`transition ${
                     isLight ? "hover:text-zinc-950" : "hover:text-white"
                   }`}
                 >
@@ -5003,7 +4879,7 @@ setResettingPassword(true);
                 <Link
                   href="/privacy"
                   onClick={rememberCurrentScroll}
-                  className={`underline underline-offset-4 ${
+                  className={`transition ${
                     isLight ? "hover:text-zinc-950" : "hover:text-white"
                   }`}
                 >
@@ -5016,7 +4892,9 @@ setResettingPassword(true);
                 <Link
                   href="/track-order"
                   onClick={rememberCurrentScroll}
-                  className={isLight ? "hover:text-zinc-950" : "hover:text-white"}
+                  className={`transition ${
+                    isLight ? "hover:text-zinc-950" : "hover:text-white"
+                  }`}
                 >
                   {isMounted && lang === "bn"
                     ? "অর্ডার ট্র্যাক করুন"
@@ -5054,7 +4932,7 @@ setResettingPassword(true);
                 <Mail className="w-3.5 h-3.5 shrink-0" />
                 <a
                   href={`mailto:${SUPPORT_EMAIL}`}
-                  className={`font-medium ${
+                  className={`font-medium transition ${
                     isLight ? "hover:text-zinc-950" : "hover:text-white"
                   }`}
                 >
@@ -5073,14 +4951,14 @@ setResettingPassword(true);
         </div>
       </footer>
 
-      {/* Floating WhatsApp Icon & Scroll-to-Top */}
-      <div className="fixed bottom-24 right-4 sm:right-6 z-40 flex flex-col gap-2.5">
+     {/* Floating WhatsApp Icon & Scroll-to-Top */}
+      <div className="fixed bottom-24 right-4 sm:right-6 z-40 flex flex-col gap-2">
         {isMounted && showScrollTop && (
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
             aria-label="Scroll to top"
-            className={`w-10 h-10 rounded-full shadow-md flex items-center justify-center cursor-pointer ${t.pillBtn}`}
+            className={`w-10 h-10 rounded-lg flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
           >
             <ArrowUp className="w-4 h-4" />
           </button>
@@ -5090,12 +4968,11 @@ setResettingPassword(true);
           target="_blank"
           rel="noreferrer"
           aria-label="WhatsApp Support"
-          className="w-11 h-11 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg flex items-center justify-center transition"
+          className="w-10 h-10 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center transition"
         >
           <MessageCircle className="w-5 h-5" />
         </a>
       </div>
-
       {/* Floating Bottom Navigation Bar */}
       <nav
         suppressHydrationWarning
@@ -7119,24 +6996,24 @@ setResettingPassword(true);
           </div>
         </div>
       )}
-
-      {/* Mobile-First Cart & Checkout Drawer */}
+{/* Mobile-First Cart & Checkout Drawer */}
       {isMounted && isCartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs">
           <div
-            className={`w-full max-w-md h-full flex flex-col justify-between overflow-y-auto p-5 sm:p-6 shadow-2xl border-l ${
+            className={`w-full max-w-md h-full flex flex-col justify-between overflow-y-auto p-4 sm:p-6 border-l ${
               isLight
                 ? "bg-[#F4F4F6] text-zinc-900 border-zinc-200"
                 : "bg-[#0E0E12] text-zinc-100 border-zinc-800"
             }`}
           >
             <div>
+              {/* Drawer Header */}
               <div
-                className={`flex items-center justify-between pb-4 border-b ${
+                className={`flex items-center justify-between pb-3.5 border-b ${
                   isLight ? "border-zinc-200" : "border-zinc-800"
                 }`}
               >
-                <h2 className={`text-lg font-bold ${t.titleText}`}>
+                <h2 className={`text-base sm:text-lg font-bold ${t.titleText}`}>
                   {orderSuccess
                     ? lang === "bn"
                       ? "অর্ডার নিশ্চিত হয়েছে"
@@ -7151,12 +7028,14 @@ setResettingPassword(true);
                     setIsCartOpen(false);
                     setActiveBottomTab("home");
                   }}
-                  className={`p-2 rounded-full cursor-pointer ${t.pillBtn}`}
+                  aria-label="Close cart drawer"
+                  className={`p-2 rounded-lg transition cursor-pointer ${t.pillBtn}`}
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
+              {/* Breadcrumb */}
               <div
                 className={`flex items-center gap-1.5 text-xs mt-3 ${t.mutedText}`}
               >
@@ -7170,7 +7049,7 @@ setResettingPassword(true);
                 >
                   {lang === "bn" ? "হোম" : "Home"}
                 </button>
-                <span>&gt;</span>
+                <span>/</span>
                 <span className={`font-semibold ${t.titleText}`}>
                   {lang === "bn" ? "শপিং কার্ট" : "Shopping Cart"}
                 </span>
@@ -7178,16 +7057,16 @@ setResettingPassword(true);
 
               {orderSuccess ? (
                 <div
-                  className={`my-6 text-center p-6 rounded-3xl space-y-3 ${t.surface}`}
+                  className={`my-6 text-center p-6 rounded-xl space-y-3 ${t.surface}`}
                 >
                   <div
-                    className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto ${
-                      isLight ? "bg-zinc-100" : "bg-zinc-800"
+                    className={`w-12 h-12 rounded-lg flex items-center justify-center mx-auto ${
+                      isLight ? "bg-zinc-100" : "bg-zinc-900"
                     }`}
                   >
-                    <CheckCircle2 className="w-8 h-8 text-emerald-500" />
+                    <CheckCircle2 className="w-7 h-7 text-emerald-500" />
                   </div>
-                  <h3 className={`text-xl font-bold ${t.titleText}`}>
+                  <h3 className={`text-lg sm:text-xl font-bold ${t.titleText}`}>
                     {lang === "bn" ? "অর্ডার কনফার্ম হয়েছে!" : "Order Confirmed!"}
                   </h3>
                   <p className={`text-xs ${t.mutedText}`}>
@@ -7196,7 +7075,7 @@ setResettingPassword(true);
                       {confirmedOrderId}
                     </span>
                   </p>
-                  <p className={`text-sm leading-relaxed ${t.mutedText}`}>
+                  <p className={`text-xs sm:text-sm leading-relaxed ${t.mutedText}`}>
                     {lang === "bn"
                       ? `${BRAND_NAME}-এ আপনার অর্ডারটি গৃহীত হয়েছে। ডেলিভারি নিশ্চিত করতে আমাদের টিম শীঘ্রই যোগাযোগ করবে।`
                       : `Your ${BRAND_NAME} order has been received. Our team will contact you shortly to confirm delivery.`}
@@ -7208,19 +7087,19 @@ setResettingPassword(true);
                       setIsCartOpen(false);
                       setActiveBottomTab("home");
                     }}
-                    className={`mt-3 w-full text-sm font-extrabold py-3 rounded-2xl transition cursor-pointer ${t.silverCta}`}
+                    className={`mt-3 w-full text-xs sm:text-sm font-bold py-3 rounded-lg transition cursor-pointer ${t.silverCta}`}
                   >
                     {lang === "bn" ? "শপিং চালিয়ে যান" : "Continue Shopping"}
                   </button>
                 </div>
               ) : cart.length === 0 ? (
                 <div
-                  className={`text-center my-14 text-sm space-y-3 ${t.mutedText}`}
+                  className={`text-center my-12 text-sm space-y-3 p-6 rounded-xl ${t.surface}`}
                 >
                   <div
-                    className={`w-14 h-14 rounded-full mx-auto flex items-center justify-center ${t.surfaceAlt}`}
+                    className={`w-12 h-12 rounded-lg mx-auto flex items-center justify-center ${t.surfaceAlt}`}
                   >
-                    <ShoppingBag className={`w-6 h-6 ${t.mutedText}`} />
+                    <ShoppingBag className={`w-5 h-5 ${t.mutedText}`} />
                   </div>
                   <p className={`font-semibold ${t.titleText}`}>
                     {lang === "bn" ? "আপনার কার্ট খালি।" : "Your cart is empty"}
@@ -7236,7 +7115,7 @@ setResettingPassword(true);
                       setIsCartOpen(false);
                       setActiveBottomTab("home");
                     }}
-                    className={`text-xs font-extrabold px-5 py-2.5 rounded-xl cursor-pointer inline-flex items-center gap-1.5 ${t.silverCta}`}
+                    className={`text-xs font-bold px-4 py-2.5 rounded-lg cursor-pointer inline-flex items-center gap-1.5 transition ${t.silverCta}`}
                   >
                     <span>
                       {lang === "bn" ? "শপিং শুরু করুন" : "Start shopping"}
@@ -7246,8 +7125,9 @@ setResettingPassword(true);
                 </div>
               ) : (
                 <>
+                  {/* Cart Items List */}
                   <div
-                    className={`rounded-2xl divide-y my-4 px-4 ${t.surface} ${
+                    className={`rounded-xl divide-y my-4 px-3.5 ${t.surface} ${
                       isLight ? "divide-zinc-200" : "divide-zinc-800"
                     }`}
                   >
@@ -7259,7 +7139,7 @@ setResettingPassword(true);
                       return (
                         <div
                           key={`${item.product.id}-${item.selectedOption}-${item.selectedColor}`}
-                          className="py-3.5 flex items-center justify-between gap-3"
+                          className="py-3 flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <img
@@ -7267,15 +7147,17 @@ setResettingPassword(true);
                               alt={item.product.name}
                               loading="lazy"
                               decoding="async"
-                              className="w-14 h-14 rounded-xl object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
+                              className="w-12 h-12 sm:w-14 sm:h-14 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
                             />
                             <div className="min-w-0">
                               <h4
-                                className={`font-semibold text-sm truncate ${t.titleText}`}
+                                className={`font-semibold text-xs sm:text-sm truncate ${t.titleText}`}
                               >
                                 {item.product.name}
                               </h4>
-                              <span className={`text-xs block ${t.mutedText}`}>
+                              <span
+                                className={`text-[11px] block truncate ${t.mutedText}`}
+                              >
                                 {item.selectedOption
                                   ? `${lang === "bn" ? "সাইজ:" : "Size:"} ${
                                       item.selectedOption
@@ -7286,36 +7168,40 @@ setResettingPassword(true);
                                   : ""}
                               </span>
                               <p
-                                className={`text-sm font-bold mt-0.5 ${t.bodyText}`}
+                                className={`text-xs sm:text-sm font-bold mt-0.5 ${t.titleText}`}
                               >
                                 ৳{item.product.price * item.quantity}
                               </p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
+
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => updateQty(idx, -1)}
-                              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
+                              aria-label="Decrease quantity"
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
                             >
                               <Minus className="w-3.5 h-3.5" />
                             </button>
                             <span
-                              className={`text-sm font-bold w-5 text-center ${t.titleText}`}
+                              className={`text-xs sm:text-sm font-bold w-5 text-center ${t.titleText}`}
                             >
                               {item.quantity}
                             </span>
                             <button
                               type="button"
                               onClick={() => updateQty(idx, 1)}
-                              className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${t.pillBtn}`}
+                              aria-label="Increase quantity"
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
                             <button
                               type="button"
                               onClick={() => removeItem(idx)}
-                              className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-full ml-1 cursor-pointer"
+                              aria-label="Remove item"
+                              className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded-lg ml-0.5 transition cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -7327,7 +7213,7 @@ setResettingPassword(true);
 
                   {!isAuthenticatedCustomer ? (
                     <div
-                      className={`rounded-2xl p-5 space-y-3 text-center ${t.surface}`}
+                      className={`rounded-xl p-5 space-y-3 text-center ${t.surface}`}
                     >
                       <p className={`text-sm font-bold ${t.titleText}`}>
                         {lang === "bn"
@@ -7345,7 +7231,7 @@ setResettingPassword(true);
                           setIsCartOpen(false);
                           openAccountModal();
                         }}
-                        className={`w-full text-sm font-extrabold py-3 rounded-xl transition cursor-pointer ${t.silverCta}`}
+                        className={`w-full text-xs sm:text-sm font-bold py-2.5 rounded-lg transition cursor-pointer ${t.silverCta}`}
                       >
                         {lang === "bn"
                           ? "লগইন / সাইন আপ করুন"
@@ -7353,8 +7239,28 @@ setResettingPassword(true);
                       </button>
                     </div>
                   ) : (
-                    <form onSubmit={handlePlaceOrder} className="space-y-3">
-                      <div className={`rounded-2xl p-4 space-y-3 ${t.surface}`}>
+                    <form
+                      onSubmit={(e) => {
+                        const requiresOnlinePayment =
+                          paymentMethod !== "Cash on Delivery" &&
+                          effectivePayableNow > 0;
+                        if (
+                          requiresOnlinePayment &&
+                          !isValidBdPhone(senderNumber)
+                        ) {
+                          e.preventDefault();
+                          setOrderError(
+                            lang === "bn"
+                              ? "সঠিক ১১ সংখ্যার সেন্ডার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।"
+                              : "Please enter a valid 11-digit BD sender number (e.g. 017XXXXXXXX)."
+                          );
+                          return;
+                        }
+                        handlePlaceOrder(e);
+                      }}
+                      className="space-y-3"
+                    >
+                      <div className={`rounded-xl p-4 space-y-3 ${t.surface}`}>
                         <h3 className={`font-bold text-sm ${t.titleText}`}>
                           {lang === "bn" ? "ডেলিভারি তথ্য" : "Delivery Details"}
                         </h3>
@@ -7367,7 +7273,7 @@ setResettingPassword(true);
                           }
                           value={customerName}
                           onChange={(e) => setCustomerName(e.target.value)}
-                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                          className={`w-full rounded-lg px-3.5 py-2.5 text-sm outline-none ${t.input}`}
                         />
 
                         <input
@@ -7380,7 +7286,7 @@ setResettingPassword(true);
                           }
                           value={customerPhone}
                           onChange={(e) => setCustomerPhone(e.target.value)}
-                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                          className={`w-full rounded-lg px-3.5 py-2.5 text-sm outline-none ${t.input}`}
                         />
 
                         <input
@@ -7393,7 +7299,7 @@ setResettingPassword(true);
                           }
                           value={customerDistrict}
                           onChange={(e) => setCustomerDistrict(e.target.value)}
-                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                          className={`w-full rounded-lg px-3.5 py-2.5 text-sm outline-none ${t.input}`}
                         />
 
                         <textarea
@@ -7406,7 +7312,7 @@ setResettingPassword(true);
                           }
                           value={customerAddress}
                           onChange={(e) => setCustomerAddress(e.target.value)}
-                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                          className={`w-full rounded-lg px-3.5 py-2.5 text-sm outline-none ${t.input}`}
                         />
 
                         <input
@@ -7418,9 +7324,10 @@ setResettingPassword(true);
                           }
                           value={orderNotes}
                           onChange={(e) => setOrderNotes(e.target.value)}
-                          className={`w-full rounded-xl px-3.5 py-2.5 text-sm outline-none ${t.input}`}
+                          className={`w-full rounded-lg px-3.5 py-2.5 text-sm outline-none ${t.input}`}
                         />
 
+                        {/* Delivery Area */}
                         <div className="space-y-1.5">
                           <label
                             className={`text-xs font-semibold block ${t.mutedText}`}
@@ -7431,181 +7338,207 @@ setResettingPassword(true);
                             <button
                               type="button"
                               onClick={() => setDeliveryZone("mymensingh")}
-                              className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                                 deliveryZone === "mymensingh"
                                   ? t.chipActive
                                   : t.chipIdle
                               }`}
                             >
                               {lang === "bn"
-                                ? `ময়মনসিংহ সদর/জেলা (৳${deliveryConfig.insideMymensingh})`
-                                : `Inside Mymensingh (৳${deliveryConfig.insideMymensingh})`}
+                                ? `ময়মনসিংহ (৳${deliveryConfig.insideMymensingh})`
+                                : `Mymensingh (৳${deliveryConfig.insideMymensingh})`}
                             </button>
                             <button
                               type="button"
                               onClick={() => setDeliveryZone("outside")}
-                              className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                                 deliveryZone === "outside"
                                   ? t.chipActive
                                   : t.chipIdle
                               }`}
                             >
                               {lang === "bn"
-                                ? `ময়মনসিংহের বাইরে (৳${deliveryConfig.outsideMymensingh})`
-                                : `Outside Mymensingh (৳${deliveryConfig.outsideMymensingh})`}
+                                ? `বাইরে (৳${deliveryConfig.outsideMymensingh})`
+                                : `Outside (৳${deliveryConfig.outsideMymensingh})`}
                             </button>
                           </div>
                         </div>
 
+                        {/* Two Payment Modes: Advance Delivery Charge + COD vs Full Payment */}
                         <div className="space-y-2 pt-1">
                           <label
                             className={`text-xs font-semibold block ${t.mutedText}`}
                           >
                             {lang === "bn"
-                              ? "পেমেন্ট ও অগ্রিম ডেলিভারি চার্জ মেথড"
-                              : "Payment & Advance Delivery Charge Method"}
+                              ? "পেমেন্ট সিস্টেম নির্বাচন করুন"
+                              : "Select Payment Option"}
                           </label>
                           <div className="grid grid-cols-2 gap-2">
-                            {(
-                              [
-                                "Cash on Delivery",
-                                "bKash",
-                                "Nagad",
-                                "Rocket",
-                              ] as const
-                            ).map((method) => (
-                              <button
-                                key={method}
-                                type="button"
-                                onClick={() => setPaymentMethod(method)}
-                                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                                  paymentMethod === method
-                                    ? t.chipActive
-                                    : t.chipIdle
-                                }`}
-                              >
-                                {method}
-                              </button>
-                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPaymentMode("advance_cod");
+                                if (paymentMethod === "Cash on Delivery") {
+                                  setPaymentMethod("bKash");
+                                }
+                              }}
+                              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                                paymentMode === "advance_cod"
+                                  ? t.chipActive
+                                  : t.chipIdle
+                              }`}
+                            >
+                              {lang === "bn"
+                                ? "অগ্রিম ডেলিভারি + COD"
+                                : "Advance Delivery + COD"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPaymentMode("full_payment");
+                                if (paymentMethod === "Cash on Delivery") {
+                                  setPaymentMethod("bKash");
+                                }
+                              }}
+                              className={`py-2 px-3 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                                paymentMode === "full_payment"
+                                  ? t.chipActive
+                                  : t.chipIdle
+                              }`}
+                            >
+                              {lang === "bn"
+                                ? "সম্পূর্ণ পেমেন্ট (Full Paid)"
+                                : "Full Payment"}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Wallet Selector (bKash / Nagad / Rocket) */}
+                        <div className="space-y-2 pt-1">
+                          <label
+                            className={`text-xs font-semibold block ${t.mutedText}`}
+                          >
+                            {paymentMode === "full_payment"
+                              ? lang === "bn"
+                                ? `সম্পূর্ণ পেমেন্ট মেথড (মোট ৳${grandTotal})`
+                                : `Full Payment Method (Total ৳${grandTotal})`
+                              : lang === "bn"
+                              ? `অগ্রিম ডেলিভারি চার্জ মেথড (৳${advanceAmount})`
+                              : `Advance Delivery Method (৳${advanceAmount})`}
+                          </label>
+                          <div className="grid grid-cols-3 gap-2">
+                            {(["bKash", "Nagad", "Rocket"] as const).map(
+                              (method) => (
+                                <button
+                                  key={method}
+                                  type="button"
+                                  onClick={() => setPaymentMethod(method)}
+                                  className={`py-2 px-2.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                                    paymentMethod === method
+                                      ? t.chipActive
+                                      : t.chipIdle
+                                  }`}
+                                >
+                                  {method}
+                                </button>
+                              )
+                            )}
                           </div>
 
-                          {advancePayableNow > 0 && (
+                          {/* Selected Wallet Only Number & Inputs */}
+                          {selectedWalletInfo && (
                             <div
-                              className={`p-3 rounded-xl space-y-2.5 text-xs ${t.surfaceAlt}`}
+                              className={`p-3 rounded-lg space-y-2.5 text-xs ${t.surfaceAlt}`}
                             >
                               <div className="space-y-1">
                                 <p className={`font-bold ${t.titleText}`}>
-                                  {lang === "bn"
-                                    ? `অর্ডার কনফার্ম করতে শুধুমাত্র ডেলিভারি চার্জ ৳${advancePayableNow} অগ্রিম পরিশোধ করুন`
-                                    : `Pay only Delivery Charge ৳${advancePayableNow} in advance to confirm order`}
+                                  {paymentMode === "full_payment"
+                                    ? lang === "bn"
+                                      ? `${paymentMethod}-এ সম্পূর্ণ বিল ৳${grandTotal} Send Money করুন`
+                                      : `Send full amount ৳${grandTotal} via ${paymentMethod} (Send Money)`
+                                    : lang === "bn"
+                                    ? `${paymentMethod}-এ অগ্রিম ডেলিভারি চার্জ ৳${advanceAmount} পাঠান`
+                                    : `Send advance delivery charge ৳${advanceAmount} via ${paymentMethod}`}
                                 </p>
                                 <p className={t.mutedText}>
-                                  {lang === "bn"
-                                    ? `পণ্যের মূল্য ৳${codDueAtDelivery} পার্সেল হাতে পেয়ে ক্যাশ অন ডেলিভারিতে (COD) পরিশোধ করবেন।`
-                                    : `Remaining product amount ৳${codDueAtDelivery} is payable via Cash on Delivery (COD) upon receiving your parcel.`}
+                                  {paymentMode === "full_payment"
+                                    ? lang === "bn"
+                                      ? "সম্পূর্ণ টাকা পেমেন্ট করলে ডেলিভারির সময় আর কোনো টাকা দিতে হবে না।"
+                                      : "No balance due upon delivery once full payment is verified."
+                                    : lang === "bn"
+                                    ? `বাকি ৳${codDueAmount} পার্সেল হাতে পেয়ে ডেলিভারির সময় ক্যাশ অন ডেলিভারিতে (COD) দেবেন।`
+                                    : `Remaining ৳${codDueAmount} is payable via Cash on Delivery (COD) upon delivery.`}
                                 </p>
                               </div>
 
-                              <div
-                                className={`p-2.5 rounded-lg space-y-1 border ${
-                                  isLight
-                                    ? "bg-white border-zinc-200"
-                                    : "bg-zinc-950/70 border-zinc-800"
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className={t.bodyText}>
-                                    <strong className="text-pink-500">
-                                      bKash:
-                                    </strong>{" "}
-                                    {deliveryConfig.bkashNumber}
+                              <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-200 dark:border-zinc-800">
+                                <span className={t.bodyText}>
+                                  <strong>{selectedWalletInfo.label}:</strong>{" "}
+                                  <span className="font-mono font-semibold">
+                                    {selectedWalletInfo.number}
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleCopyWalletNumber(
-                                        deliveryConfig.bkashNumber
-                                      )
-                                    }
-                                    className={`text-[10px] font-bold px-2 py-0.5 rounded cursor-pointer ${t.pillBtn}`}
-                                  >
-                                    {lang === "bn" ? "কপি" : "Copy"}
-                                  </button>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className={t.bodyText}>
-                                    <strong className="text-orange-500">
-                                      Nagad:
-                                    </strong>{" "}
-                                    {deliveryConfig.nagadNumber}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleCopyWalletNumber(
-                                        deliveryConfig.nagadNumber
-                                      )
-                                    }
-                                    className={`text-[10px] font-bold px-2 py-0.5 rounded cursor-pointer ${t.pillBtn}`}
-                                  >
-                                    {lang === "bn" ? "কপি" : "Copy"}
-                                  </button>
-                                </div>
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className={t.bodyText}>
-                                    <strong className="text-purple-500">
-                                      Rocket:
-                                    </strong>{" "}
-                                    {deliveryConfig.rocketNumber}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleCopyWalletNumber(
-                                        deliveryConfig.rocketNumber
-                                      )
-                                    }
-                                    className={`text-[10px] font-bold px-2 py-0.5 rounded cursor-pointer ${t.pillBtn}`}
-                                  >
-                                    {copiedWallet
-                                      ? "Copied"
-                                      : lang === "bn"
-                                      ? "কপি"
-                                      : "Copy"}
-                                  </button>
-                                </div>
-                                {isMobileWalletPayment && (
-                                  <p className={`text-[11px] pt-1 ${t.mutedText}`}>
-                                    {lang === "bn"
-                                      ? `নির্বাচিত ${paymentMethod}: ${activeWalletNumber} (Send Money)`
-                                      : `Selected ${paymentMethod}: ${activeWalletNumber} (Send Money)`}
-                                  </p>
-                                )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopyWalletNumber(
+                                      selectedWalletInfo.number
+                                    )
+                                  }
+                                  className={`text-[10px] font-bold px-2.5 py-1 rounded cursor-pointer ${t.pillBtn}`}
+                                >
+                                  {copiedWallet
+                                    ? "Copied"
+                                    : lang === "bn"
+                                    ? "কপি"
+                                    : "Copy"}
+                                </button>
                               </div>
 
-                              <input
-                                type="tel"
-                                required
-                                placeholder={
-                                  lang === "bn"
-                                    ? "আপনার সেন্ডার নম্বর (যে নম্বর থেকে পাঠিয়েছেন) *"
-                                    : "Your Sender Number (from which you sent) *"
-                                }
-                                value={senderNumber}
-                                onChange={(e) => setSenderNumber(e.target.value)}
-                                className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                              />
+                              <div>
+                                <input
+                                  type="tel"
+                                  inputMode="tel"
+                                  pattern="^(\+?88)?01[3-9]\d{8}$"
+                                  required
+                                  placeholder={
+                                    lang === "bn"
+                                      ? "আপনার সেন্ডার নম্বর (01XXXXXXXXX) *"
+                                      : "Your Sender Number (01XXXXXXXXX) *"
+                                  }
+                                  value={senderNumber}
+                                  onChange={(e) => {
+                                    setSenderNumber(e.target.value);
+                                    if (orderError) setOrderError("");
+                                  }}
+                                  className={`w-full rounded-lg px-3 py-2 text-xs outline-none ${t.input} ${
+                                    senderNumber.trim().length > 0 &&
+                                    !isValidBdPhone(senderNumber)
+                                      ? "border-rose-500 focus:border-rose-500"
+                                      : ""
+                                  }`}
+                                />
+                                {senderNumber.trim().length > 0 &&
+                                  !isValidBdPhone(senderNumber) && (
+                                    <p className="text-[11px] text-rose-500 font-medium mt-1">
+                                      {lang === "bn"
+                                        ? "বৈধ ১১ ডিজিটের মোবাইল নম্বর দিন (013–019)"
+                                        : "Enter a valid 11-digit BD number (013–019)"}
+                                    </p>
+                                  )}
+                              </div>
+
                               <input
                                 type="text"
                                 required
                                 placeholder={
                                   lang === "bn"
-                                    ? "Transaction ID (TrxID) লিখুন *"
+                                    ? "Transaction ID (TrxID) *"
                                     : "Transaction ID (TrxID) *"
                                 }
                                 value={trxId}
                                 onChange={(e) => setTrxId(e.target.value)}
-                                className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
+                                className={`w-full rounded-lg px-3 py-2 text-xs outline-none ${t.input}`}
                               />
                             </div>
                           )}
@@ -7613,7 +7546,7 @@ setResettingPassword(true);
                       </div>
 
                       {/* Admin-Controlled Coupon Box */}
-                      <div className={`rounded-2xl p-4 space-y-2 ${t.surface}`}>
+                      <div className={`rounded-xl p-4 space-y-2 ${t.surface}`}>
                         <label
                           className={`text-xs font-bold block ${t.titleText}`}
                         >
@@ -7626,10 +7559,10 @@ setResettingPassword(true);
                             onChange={(e) => setCouponCode(e.target.value)}
                             placeholder={
                               lang === "bn"
-                                ? "অ্যাডমিন কুপন কোড লিখুন"
+                                ? "কুপন কোড লিখুন"
                                 : "Enter coupon code"
                             }
-                            className={`flex-1 rounded-xl px-3 py-2 text-xs uppercase outline-none ${t.input}`}
+                            className={`flex-1 rounded-lg px-3 py-2 text-xs uppercase outline-none ${t.input}`}
                           />
                           {appliedCoupon ? (
                             <button
@@ -7639,7 +7572,7 @@ setResettingPassword(true);
                                 setCouponCode("");
                                 setCouponMessage("");
                               }}
-                              className="px-3.5 py-2 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-bold cursor-pointer"
+                              className="px-3.5 py-2 rounded-lg bg-rose-500/15 text-rose-500 text-xs font-bold transition cursor-pointer"
                             >
                               {lang === "bn" ? "সরান" : "Remove"}
                             </button>
@@ -7648,7 +7581,7 @@ setResettingPassword(true);
                               type="button"
                               disabled={applyingCoupon}
                               onClick={handleApplyCoupon}
-                              className={`px-3.5 py-2 rounded-xl text-xs font-bold disabled:opacity-50 cursor-pointer ${t.pillBtn}`}
+                              className={`px-3.5 py-2 rounded-lg text-xs font-bold disabled:opacity-50 transition cursor-pointer ${t.pillBtn}`}
                             >
                               {applyingCoupon
                                 ? "..."
@@ -7671,7 +7604,8 @@ setResettingPassword(true);
                         )}
                       </div>
 
-                      <div className={`rounded-2xl p-4 space-y-2 ${t.surface}`}>
+                      {/* Order Summary */}
+                      <div className={`rounded-xl p-4 space-y-2 ${t.surface}`}>
                         <div
                           className={`flex justify-between text-xs ${t.mutedText}`}
                         >
@@ -7717,30 +7651,32 @@ setResettingPassword(true);
                           <span>৳{grandTotal}</span>
                         </div>
 
-                        {advancePayableNow > 0 && (
-                          <div
-                            className={`pt-2 mt-1 border-t space-y-1 text-xs ${
-                              isLight ? "border-zinc-200" : "border-zinc-800"
-                            }`}
-                          >
-                            <div className="flex justify-between font-bold text-amber-500">
-                              <span>
-                                {lang === "bn"
-                                  ? "এখন পরিশোধ (অগ্রিম ডেলিভারি চার্জ)"
-                                  : "Pay Now (Advance Delivery Charge)"}
-                              </span>
-                              <span>৳{advancePayableNow}</span>
-                            </div>
-                            <div className="flex justify-between font-bold text-emerald-500">
-                              <span>
-                                {lang === "bn"
-                                  ? "ডেলিভারির সময় পরিশোধ (COD বাকি)"
-                                  : "Due on Delivery (COD)"}
-                              </span>
-                              <span>৳{codDueAtDelivery}</span>
-                            </div>
+                        <div
+                          className={`pt-2 mt-1 border-t space-y-1 text-xs ${
+                            isLight ? "border-zinc-200" : "border-zinc-800"
+                          }`}
+                        >
+                          <div className="flex justify-between font-bold text-amber-500">
+                            <span>
+                              {paymentMode === "full_payment"
+                                ? lang === "bn"
+                                  ? "এখন পরিশোধ (সম্পূর্ণ পেমেন্ট)"
+                                  : "Pay Now (Full Payment)"
+                                : lang === "bn"
+                                ? "এখন পরিশোধ (অগ্রিম ডেলিভারি চার্জ)"
+                                : "Pay Now (Advance Delivery Charge)"}
+                            </span>
+                            <span>৳{effectivePayableNow}</span>
                           </div>
-                        )}
+                          <div className="flex justify-between font-bold text-emerald-500">
+                            <span>
+                              {lang === "bn"
+                                ? "ডেলিভারির সময় পরিশোধ (COD বাকি)"
+                                : "Due on Delivery (COD)"}
+                            </span>
+                            <span>৳{effectiveCodDue}</span>
+                          </div>
+                        </div>
                       </div>
 
                       {orderError && (
@@ -7752,19 +7688,19 @@ setResettingPassword(true);
                       <button
                         type="submit"
                         disabled={submittingOrder}
-                        className={`w-full disabled:opacity-50 font-extrabold py-3.5 rounded-2xl text-sm transition cursor-pointer ${t.silverCta}`}
+                        className={`w-full disabled:opacity-50 font-bold py-3 rounded-lg text-sm transition cursor-pointer ${t.silverCta}`}
                       >
                         {submittingOrder
                           ? lang === "bn"
                             ? "অর্ডার প্রসেস হচ্ছে..."
                             : "Placing Order..."
-                          : advancePayableNow > 0
+                          : paymentMode === "full_payment"
                           ? lang === "bn"
-                            ? `অর্ডার কনফার্ম করুন (অগ্রিম ৳${advancePayableNow} • COD ৳${codDueAtDelivery})`
-                            : `Confirm Order (Advance ৳${advancePayableNow} • COD ৳${codDueAtDelivery})`
+                            ? `অর্ডার কনফার্ম করুন • সম্পূর্ণ ৳${grandTotal}`
+                            : `Confirm Order • Full Paid ৳${grandTotal}`
                           : lang === "bn"
-                          ? `অর্ডার কনফার্ম করুন • ৳${grandTotal}`
-                          : `Confirm Order • ৳${grandTotal}`}
+                          ? `অর্ডার কনফার্ম করুন (অগ্রিম ৳${advanceAmount} • COD ৳${codDueAmount})`
+                          : `Confirm Order (Advance ৳${advanceAmount} • COD ৳${codDueAmount})`}
                       </button>
                     </form>
                   )}
@@ -7776,4 +7712,4 @@ setResettingPassword(true);
       )}
     </div>
   );
-  }
+}
