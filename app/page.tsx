@@ -3510,7 +3510,7 @@ const selectedWalletInfo =
   return (
     <div
       suppressHydrationWarning
-      className={`min-h-screen pb-24 lg:pb-20 ${t.pageBg}`}
+     className={`min-h-screen w-full max-w-full overflow-x-hidden pb-24 lg:pb-20 ${t.pageBg}`}
     >
       {/* Toast Notification */}
       {isMounted && toastMessage && (
@@ -4066,12 +4066,12 @@ const selectedWalletInfo =
               )}
             </div>
 
-            <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+            <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-2.5 flex-wrap sm:flex-nowrap min-w-0">
               <button
                 type="button"
                 suppressHydrationWarning
                 onClick={() => setShowCatalogFilters((prev) => !prev)}
-                className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+                className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer shrink-0 ${
                   showCatalogFilters || selectedSubCategory !== "all"
                     ? t.chipActive
                     : t.pillBtn
@@ -4091,7 +4091,7 @@ const selectedWalletInfo =
                 suppressHydrationWarning
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 aria-label="Sort products"
-                className={`flex-1 sm:flex-initial min-w-0 rounded-xl px-3 py-2 text-xs sm:text-sm font-medium outline-none cursor-pointer ${t.input}`}
+                className={`flex-1 sm:flex-initial min-w-[130px] rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium outline-none cursor-pointer ${t.input}`}
               >
                 <option value="featured">
                   {isMounted && lang === "bn"

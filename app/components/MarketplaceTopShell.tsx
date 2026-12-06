@@ -99,7 +99,7 @@ export default function MarketplaceTopShell({
   const dialHref = `tel:${supportPhone.replace(/[^+\d]/g, "")}`;
 
   return (
-    <div className="w-full">
+    <div className="w-full max-w-full overflow-x-hidden">
       {/* 1. Top Utility Bar */}
       <div
         className={`w-full border-b text-[11px] sm:text-xs ${
@@ -108,32 +108,32 @@ export default function MarketplaceTopShell({
             : "bg-zinc-950 text-zinc-300 border-zinc-800"
         }`}
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-8 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3.5 truncate">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-8 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3.5 min-w-0">
             <a
               href={dialHref}
               aria-label="Call Support"
               title="Support"
-              className="inline-flex items-center justify-center p-1 rounded hover:bg-zinc-800 text-zinc-300 hover:text-white transition"
+              className="inline-flex items-center justify-center p-1 rounded hover:bg-zinc-800 text-zinc-300 hover:text-white transition shrink-0"
             >
               <PhoneCall className="w-3.5 h-3.5" />
             </a>
             <span className="hidden sm:inline text-zinc-600">|</span>
-            <span className="hidden sm:inline text-zinc-300">
+            <span className="hidden sm:inline text-zinc-300 truncate">
               {lang === "bn"
                 ? "সারা বাংলাদেশে দ্রুত হোম ডেলিভারি"
                 : "Fast Nationwide Delivery Across Bangladesh"}
             </span>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             {onOpenOrderTracking && (
               <button
                 type="button"
                 onClick={onOpenOrderTracking}
-                className="inline-flex items-center gap-1 hover:text-white transition cursor-pointer"
+                className="inline-flex items-center gap-1 hover:text-white transition cursor-pointer whitespace-nowrap"
               >
-                <Truck className="w-3 h-3" />
+                <Truck className="w-3 h-3 shrink-0" />
                 <span>{lang === "bn" ? "অর্ডার ট্র্যাক" : "Track Order"}</span>
               </button>
             )}
@@ -141,7 +141,7 @@ export default function MarketplaceTopShell({
             <button
               type="button"
               onClick={onToggleLang}
-              className="px-2 py-0.5 rounded border border-zinc-700 hover:border-zinc-500 text-[10px] font-semibold uppercase tracking-wide cursor-pointer"
+              className="px-2 py-0.5 rounded border border-zinc-700 hover:border-zinc-500 text-[10px] font-semibold uppercase tracking-wide cursor-pointer shrink-0"
             >
               {lang === "bn" ? "EN" : "বাংলা"}
             </button>
@@ -150,7 +150,7 @@ export default function MarketplaceTopShell({
               type="button"
               onClick={onToggleTheme}
               aria-label="Toggle theme"
-              className="p-1 rounded hover:bg-zinc-800 transition cursor-pointer"
+              className="p-1 rounded hover:bg-zinc-800 transition cursor-pointer shrink-0"
             >
               {isLight ? (
                 <Moon className="w-3.5 h-3.5" />
@@ -164,20 +164,20 @@ export default function MarketplaceTopShell({
 
       {/* 2. Sticky Main Search Header */}
       <header
-        className={`sticky top-0 z-40 border-b backdrop-blur-md ${
+        className={`sticky top-0 z-40 border-b backdrop-blur-md w-full ${
           isLight
             ? "bg-white/95 border-zinc-200 text-zinc-900"
             : "bg-[#0E0E12]/95 border-zinc-800 text-zinc-100"
         }`}
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex items-center justify-between gap-3 sm:gap-6">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-4 min-w-0">
           {/* Left: Mobile Drawer Trigger + Brand Logo */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open categories"
-              className={`lg:hidden p-2 rounded-lg border transition cursor-pointer ${
+              className={`lg:hidden p-1.5 sm:p-2 rounded-lg border transition cursor-pointer ${
                 isLight
                   ? "border-zinc-200 hover:bg-zinc-100"
                   : "border-zinc-800 hover:bg-zinc-900"
@@ -189,18 +189,18 @@ export default function MarketplaceTopShell({
             <button
               type="button"
               onClick={() => onSelectCategory("all")}
-              className="text-left cursor-pointer"
+              className="text-left cursor-pointer min-w-0"
             >
-              <span className="text-lg sm:text-xl font-black tracking-tight uppercase">
+              <span className="text-sm sm:text-xl font-black tracking-tight uppercase block truncate max-w-[92px] sm:max-w-none">
                 {brandName}
               </span>
             </button>
           </div>
 
           {/* Center: Marketplace Search Bar */}
-          <div className="flex-1 max-w-2xl">
+          <div className="flex-1 min-w-0 max-w-2xl">
             <div
-              className={`flex items-center rounded-lg border overflow-hidden transition ${
+              className={`flex items-center rounded-lg border overflow-hidden transition min-w-0 ${
                 isLight
                   ? "bg-zinc-50 border-zinc-300 focus-within:border-zinc-900"
                   : "bg-zinc-900 border-zinc-700 focus-within:border-zinc-400"
@@ -210,7 +210,7 @@ export default function MarketplaceTopShell({
                 value={selectedCategory}
                 onChange={(e) => onSelectCategory(e.target.value)}
                 aria-label="Filter category"
-                className={`hidden md:block text-xs font-medium px-3 py-2.5 border-r outline-none cursor-pointer ${
+                className={`hidden md:block text-xs font-medium px-3 py-2.5 border-r outline-none cursor-pointer shrink-0 ${
                   isLight
                     ? "bg-zinc-100 text-zinc-700 border-zinc-300"
                     : "bg-zinc-800 text-zinc-300 border-zinc-700"
@@ -231,18 +231,17 @@ export default function MarketplaceTopShell({
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder={
-                  lang === "bn"
-                    ? "পণ্য, ব্র্যান্ড বা ক্যাটাগরি খুঁজুন..."
-                    : "Search products, brands, or categories..."
+                  lang === "bn" ? "পণ্য খুঁজুন..." : "Search products..."
                 }
-                className="w-full bg-transparent px-3.5 py-2 text-xs sm:text-sm outline-none"
+                className="w-full min-w-0 bg-transparent px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm outline-none"
               />
 
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => onSearchChange("")}
-                  className="px-2 text-zinc-400 hover:text-zinc-600 cursor-pointer"
+                  aria-label="Clear search"
+                  className="px-1.5 sm:px-2 text-zinc-400 hover:text-zinc-600 cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -251,13 +250,13 @@ export default function MarketplaceTopShell({
               <button
                 type="button"
                 aria-label="Search"
-                className={`px-4 py-2.5 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer ${
+                className={`px-2.5 sm:px-4 py-2 sm:py-2.5 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
                   isLight
                     ? "bg-zinc-900 text-white hover:bg-zinc-800"
                     : "bg-zinc-100 text-zinc-900 hover:bg-white"
                 }`}
               >
-                <Search className="w-4 h-4" />
+                <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 <span className="hidden sm:inline">
                   {lang === "bn" ? "খুঁজুন" : "Search"}
                 </span>
@@ -266,13 +265,13 @@ export default function MarketplaceTopShell({
           </div>
 
           {/* Right: Wishlist, Cart, Account */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             {onOpenWishlist && (
               <button
                 type="button"
                 onClick={onOpenWishlist}
                 aria-label="Wishlist"
-                className={`relative p-2 rounded-lg border transition cursor-pointer ${
+                className={`relative p-1.5 sm:p-2 rounded-lg border transition cursor-pointer ${
                   isLight
                     ? "border-zinc-200 hover:bg-zinc-100"
                     : "border-zinc-800 hover:bg-zinc-900"
@@ -280,7 +279,7 @@ export default function MarketplaceTopShell({
               >
                 <Heart className="w-4 h-4" />
                 {wishlistCount > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
                     {wishlistCount}
                   </span>
                 )}
@@ -291,7 +290,7 @@ export default function MarketplaceTopShell({
               type="button"
               onClick={onOpenCart}
               aria-label="Shopping Cart"
-              className={`relative p-2 sm:px-3 sm:py-2 rounded-lg border flex items-center gap-2 transition cursor-pointer ${
+              className={`relative p-1.5 sm:px-3 sm:py-2 rounded-lg border flex items-center gap-1.5 transition cursor-pointer ${
                 isLight
                   ? "border-zinc-200 hover:bg-zinc-100"
                   : "border-zinc-800 hover:bg-zinc-900"
@@ -302,7 +301,7 @@ export default function MarketplaceTopShell({
                 {lang === "bn" ? "কার্ট" : "Cart"}
               </span>
               <span
-                className={`min-w-[18px] h-[18px] px-1 rounded text-[10px] font-bold flex items-center justify-center ${
+                className={`min-w-[16px] h-[16px] px-1 rounded text-[10px] font-bold flex items-center justify-center ${
                   isLight
                     ? "bg-zinc-900 text-white"
                     : "bg-zinc-100 text-zinc-900"
@@ -315,7 +314,8 @@ export default function MarketplaceTopShell({
             <button
               type="button"
               onClick={onOpenAccount}
-              className={`p-2 sm:px-3 sm:py-2 rounded-lg border flex items-center gap-2 transition cursor-pointer ${
+              aria-label="Account"
+              className={`p-1.5 sm:px-3 sm:py-2 rounded-lg border flex items-center gap-1.5 transition cursor-pointer ${
                 isLight
                   ? "border-zinc-200 hover:bg-zinc-100"
                   : "border-zinc-800 hover:bg-zinc-900"
@@ -335,10 +335,10 @@ export default function MarketplaceTopShell({
       </header>
 
       {/* 3. Full-Width Main Hero Slider */}
-      <section className="max-w-7xl mx-auto px-3 sm:px-6 pt-4">
+      <section className="max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-4">
         {currentSlide && (
           <div
-            className={`relative rounded-xl border overflow-hidden min-h-[250px] sm:min-h-[340px] lg:min-h-[390px] flex items-center ${
+            className={`relative rounded-xl border overflow-hidden min-h-[240px] sm:min-h-[340px] lg:min-h-[390px] flex items-center ${
               isLight
                 ? "bg-zinc-900 border-zinc-200 text-white"
                 : "bg-zinc-900 border-zinc-800 text-white"
@@ -351,17 +351,19 @@ export default function MarketplaceTopShell({
             />
             <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/55 to-transparent" />
 
-            <div className="relative z-10 p-6 sm:p-10 lg:p-12 max-w-2xl space-y-3">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/15 backdrop-blur-xs text-[11px] font-semibold tracking-wide uppercase">
-                <Sparkles className="w-3 h-3" />
-                {lang === "bn" ? currentSlide.badgeBn : currentSlide.badgeEn}
+            <div className="relative z-10 p-4 sm:p-10 lg:p-12 pr-11 sm:pr-12 max-w-2xl space-y-2.5 sm:space-y-3 min-w-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/15 backdrop-blur-xs text-[10px] sm:text-[11px] font-semibold tracking-wide uppercase max-w-full truncate">
+                <Sparkles className="w-3 h-3 shrink-0" />
+                <span className="truncate">
+                  {lang === "bn" ? currentSlide.badgeBn : currentSlide.badgeEn}
+                </span>
               </span>
 
-              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight">
+              <h1 className="text-xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight break-words">
                 {lang === "bn" ? currentSlide.titleBn : currentSlide.titleEn}
               </h1>
 
-              <p className="text-xs sm:text-sm lg:text-base text-zinc-200 leading-relaxed max-w-xl">
+              <p className="text-xs sm:text-sm lg:text-base text-zinc-200 leading-relaxed max-w-xl break-words">
                 {lang === "bn"
                   ? currentSlide.subtitleBn
                   : currentSlide.subtitleEn}
@@ -375,7 +377,7 @@ export default function MarketplaceTopShell({
                       onSelectCategory(currentSlide.targetCategory);
                     }
                   }}
-                  className="px-5 py-2.5 rounded-lg bg-white text-zinc-900 hover:bg-zinc-100 text-xs sm:text-sm font-bold transition cursor-pointer"
+                  className="px-4 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-white text-zinc-900 hover:bg-zinc-100 text-xs sm:text-sm font-bold transition cursor-pointer"
                 >
                   {lang === "bn" ? currentSlide.ctaBn : currentSlide.ctaEn}
                 </button>
@@ -389,7 +391,7 @@ export default function MarketplaceTopShell({
                   type="button"
                   onClick={prevSlide}
                   aria-label="Previous slide"
-                  className="absolute left-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-lg bg-black/50 hover:bg-black/75 text-white border border-white/15 cursor-pointer"
+                  className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-lg bg-black/50 hover:bg-black/75 text-white border border-white/15 cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -397,12 +399,12 @@ export default function MarketplaceTopShell({
                   type="button"
                   onClick={nextSlide}
                   aria-label="Next slide"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-lg bg-black/50 hover:bg-black/75 text-white border border-white/15 cursor-pointer"
+                  className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-10 p-2 rounded-lg bg-black/50 hover:bg-black/75 text-white border border-white/15 cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
 
-                <div className="absolute bottom-3 left-6 sm:left-10 z-10 flex items-center gap-1.5">
+                <div className="absolute bottom-3 left-4 sm:left-10 z-10 flex items-center gap-1.5">
                   {heroSlides.map((s, idx) => (
                     <button
                       key={s.id}
