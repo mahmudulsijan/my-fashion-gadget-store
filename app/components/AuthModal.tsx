@@ -255,31 +255,29 @@ export default function AuthModal({
   };
 
   const getHeadingText = () => {
-    if (mode === "login") return "Customer Login";
+    if (mode === "login") return "Sign In";
     if (mode === "signup") {
-      return signupStep === "details"
-        ? "Create MAVÉRON Account"
-        : "Verify Email OTP";
+      return signupStep === "details" ? "Create Account" : "Verify Email";
     }
-    if (forgotStep === "email") return "Reset Password";
-    if (forgotStep === "otp") return "Verify Reset OTP";
+    if (forgotStep === "email") return "Forgot Password";
+    if (forgotStep === "otp") return "Verify Code";
     return "Set New Password";
   };
 
   const getSubtitleText = () => {
-    if (mode === "login") return "Sign in with your registered email & password";
+    if (mode === "login") return "Enter your email and password to continue";
     if (mode === "signup") {
       return signupStep === "details"
-        ? "Enter your details to receive a 6-digit Gmail code"
+        ? "We will send a 6-digit verification code to your email"
         : `Enter the 6-digit code sent to ${email}`;
     }
     if (forgotStep === "email") {
-      return "Send a verification code to your registered Gmail";
+      return "Enter your registered email to get a reset code";
     }
     if (forgotStep === "otp") {
-      return `Enter the 6-digit reset code sent to ${email}`;
+      return `Enter the 6-digit code sent to ${email}`;
     }
-    return "Choose a strong password for your account";
+    return "Enter your new password below";
   };
 
   const getSubmitButtonText = () => {
@@ -290,52 +288,46 @@ export default function AuthModal({
         ? "Send Verification Code"
         : "Verify & Create Account";
     }
-    if (forgotStep === "email") return "Send Reset Code to Gmail";
-    if (forgotStep === "otp") return "Verify OTP";
-    return "Save New Password";
+    if (forgotStep === "email") return "Send Reset Code";
+    if (forgotStep === "otp") return "Verify Code";
+    return "Save Password";
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="relative w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-gray-100 text-gray-900">
+      <div className="relative w-full max-w-md rounded-xl bg-white p-5 sm:p-6 shadow-xl border border-zinc-200 text-zinc-900">
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-900 transition cursor-pointer"
+          className="absolute right-4 top-4 flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition cursor-pointer"
           aria-label="Close modal"
         >
           <X className="h-4 w-4" />
         </button>
 
         {/* Brand Header */}
-        <div className="text-center mb-5">
-          <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-black text-white font-bold text-lg tracking-wider mb-2">
-            M
-          </div>
-          <div className="text-xs font-bold tracking-[0.25em] text-gray-900 uppercase">
+        <div className="mb-5 pr-8">
+          <div className="text-xs font-black tracking-wider text-zinc-900 uppercase">
             MAVÉRON
           </div>
-          <div className="text-[11px] font-medium tracking-widest text-gray-400 uppercase mt-0.5">
-            CUSTOMER PORTAL
-          </div>
-          <h2 className="mt-2 text-xl font-bold text-gray-900">
+          <h2 className="mt-1 text-xl font-bold text-zinc-900">
             {getHeadingText()}
           </h2>
-          <p className="mt-1 text-xs text-gray-500">{getSubtitleText()}</p>
+          <p className="mt-1 text-xs text-zinc-500">{getSubtitleText()}</p>
         </div>
 
         {error && (
-          <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-600">
+          <div className="mb-4 rounded-lg bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs font-medium text-red-700">
             {error}
           </div>
         )}
 
         {message && (
-          <div className="mb-4 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-700">
+          <div className="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-700">
             {message}
           </div>
         )}
@@ -345,58 +337,58 @@ export default function AuthModal({
           {mode === "signup" && signupStep === "details" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-gray-700">
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Full Name
                 </label>
                 <div className="relative">
-                  <User className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <User className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                     placeholder="Your full name"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-gray-700">
-                  Gmail Address
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                  Email Address
                 </label>
                 <div className="relative">
-                  <Mail className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Mail className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                     placeholder="name@gmail.com"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-gray-700">
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Password
                 </label>
                 <div className="relative">
-                  <Lock className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Lock className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type={showPassword ? "text" : "password"}
                     required
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-10 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-9 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                     placeholder="At least 6 characters"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
                     aria-label="Toggle password visibility"
                   >
                     {showPassword ? (
@@ -413,18 +405,18 @@ export default function AuthModal({
           {/* SIGNUP: Step 2 (OTP) */}
           {mode === "signup" && signupStep === "otp" && (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-gray-700">
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
                 6-Digit Verification Code
               </label>
               <div className="relative">
-                <KeyRound className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <KeyRound className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
                   maxLength={6}
                   value={signupOtp}
                   onChange={(e) => setSignupOtp(e.target.value)}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-center text-base font-semibold tracking-[0.35em] outline-none focus:border-black focus:bg-white transition"
+                  className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2.5 text-center text-base font-semibold tracking-[0.25em] outline-none focus:border-zinc-900 focus:bg-white transition"
                   placeholder="123456"
                 />
               </div>
@@ -434,7 +426,7 @@ export default function AuthModal({
                   clearFeedback();
                   setSignupStep("details");
                 }}
-                className="mt-2 text-xs text-gray-500 underline hover:text-black cursor-pointer"
+                className="mt-2 text-xs text-zinc-600 hover:text-zinc-900 cursor-pointer"
               >
                 Change details / Resend code
               </button>
@@ -444,17 +436,17 @@ export default function AuthModal({
           {/* FORGOT: Step 1 (Email only) */}
           {mode === "forgot" && forgotStep === "email" && (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-gray-700">
-                Registered Gmail
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                Email Address
               </label>
               <div className="relative">
-                <Mail className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Mail className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                  className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                   placeholder="yourname@gmail.com"
                 />
               </div>
@@ -464,18 +456,18 @@ export default function AuthModal({
           {/* FORGOT: Step 2 (Verify OTP only) */}
           {mode === "forgot" && forgotStep === "otp" && (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-gray-700">
-                6-Digit Reset OTP
+              <label className="mb-1 block text-xs font-semibold text-zinc-700">
+                6-Digit Reset Code
               </label>
               <div className="relative">
-                <KeyRound className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <KeyRound className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   required
                   maxLength={6}
                   value={resetOtp}
                   onChange={(e) => setResetOtp(e.target.value)}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-center text-base font-semibold tracking-[0.35em] outline-none focus:border-black focus:bg-white transition"
+                  className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2.5 text-center text-base font-semibold tracking-[0.25em] outline-none focus:border-zinc-900 focus:bg-white transition"
                   placeholder="123456"
                 />
               </div>
@@ -485,9 +477,9 @@ export default function AuthModal({
                   clearFeedback();
                   setForgotStep("email");
                 }}
-                className="mt-2 text-xs text-gray-500 underline hover:text-black cursor-pointer"
+                className="mt-2 text-xs text-zinc-600 hover:text-zinc-900 cursor-pointer"
               >
-                Change email / Resend OTP
+                Change email / Resend code
               </button>
             </div>
           )}
@@ -496,36 +488,36 @@ export default function AuthModal({
           {mode === "forgot" && forgotStep === "password" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-gray-700">
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   New Password
                 </label>
                 <div className="relative">
-                  <Lock className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Lock className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
                     required
                     minLength={6}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                     placeholder="At least 6 characters"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-gray-700">
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Confirm New Password
                 </label>
                 <div className="relative">
-                  <Lock className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Lock className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="password"
                     required
                     minLength={6}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                     placeholder="Re-enter new password"
                   />
                 </div>
@@ -537,40 +529,40 @@ export default function AuthModal({
           {mode === "login" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-gray-700">
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Email Address
                 </label>
                 <div className="relative">
-                  <Mail className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Mail className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-3.5 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-3 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                     placeholder="name@example.com"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-gray-700">
+                <label className="mb-1 block text-xs font-semibold text-zinc-700">
                   Password
                 </label>
                 <div className="relative">
-                  <Lock className="h-4 w-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Lock className="h-4 w-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type={showPassword ? "text" : "password"}
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-10 pr-10 py-2.5 text-sm outline-none focus:border-black focus:bg-white transition"
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 pl-9 pr-9 py-2 text-sm outline-none focus:border-zinc-900 focus:bg-white transition"
                     placeholder="••••••••"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
                     aria-label="Toggle password visibility"
                   >
                     {showPassword ? (
@@ -587,14 +579,14 @@ export default function AuthModal({
           <button
             type="submit"
             disabled={loading}
-            className="mt-2 w-full rounded-xl bg-black py-3 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-50 transition cursor-pointer"
+            className="mt-2 w-full rounded-lg bg-zinc-900 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 transition cursor-pointer"
           >
             {getSubmitButtonText()}
           </button>
         </form>
 
         {/* Footer Mode Switchers */}
-        <div className="mt-5 pt-4 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
+        <div className="mt-4 pt-3.5 border-t border-zinc-200 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">
           {mode !== "login" && (
             <button
               type="button"
@@ -604,9 +596,9 @@ export default function AuthModal({
                 setSignupStep("details");
                 setMode("login");
               }}
-              className="font-medium underline hover:text-black cursor-pointer"
+              className="font-medium hover:text-zinc-900 cursor-pointer"
             >
-              ← Back to Login
+              ← Back to Sign In
             </button>
           )}
 
@@ -618,7 +610,7 @@ export default function AuthModal({
                 setSignupStep("details");
                 setMode("signup");
               }}
-              className="font-medium underline hover:text-black cursor-pointer"
+              className="font-medium hover:text-zinc-900 cursor-pointer"
             >
               Create Account
             </button>
@@ -632,7 +624,7 @@ export default function AuthModal({
                 setForgotStep("email");
                 setMode("forgot");
               }}
-              className="font-medium underline hover:text-black cursor-pointer"
+              className="font-medium hover:text-zinc-900 cursor-pointer"
             >
               Forgot Password?
             </button>

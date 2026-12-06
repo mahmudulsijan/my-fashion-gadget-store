@@ -3,7 +3,10 @@ import mongoose, { Schema, Model } from "mongoose";
 export interface IUser {
   name: string;
   email: string;
+  phone?: string;
   password?: string;
+  passwordHash?: string;
+  hasPassword?: boolean;
   provider: string;
   district?: string;
   address?: string;
@@ -29,9 +32,21 @@ const UserSchema = new Schema<IUser>(
       lowercase: true,
       trim: true,
     },
+    phone: {
+      type: String,
+      trim: true,
+    },
     password: {
       type: String,
       select: false,
+    },
+    passwordHash: {
+      type: String,
+      select: false,
+    },
+    hasPassword: {
+      type: Boolean,
+      default: false,
     },
     provider: {
       type: String,

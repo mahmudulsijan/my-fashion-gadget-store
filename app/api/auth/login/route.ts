@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import { connectDB as dbConnect } from "@/app/lib/mongodb";
 import User from "@/app/models/User";
 
@@ -29,7 +30,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { email, password } = await req.json();
+    const body = await req.json();
+    const email = body?.email;
+    const password = body?.password;
 
     if (!email || !password) {
       return NextResponse.json(
@@ -40,8 +43,10 @@ export async function POST(req: NextRequest) {
 
     await dbConnect();
 
-    const normalizedEmail = email.toLowerCase().trim();
-    const user = await User.findOne({ email: normalizedEmail }).select("+password");
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail })
+      .select("+password +passwordHash")
+      .lean();
 
     if (!user) {
       return NextResponse.json(
@@ -50,17 +55,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!user.password) {
+    const rawUser = user as unknown as {
+      _id: { toString(): string };
+      name?: string;
+      email: string;
+      phone?: string;
+      provider?: string;
+      district?: string;
+      address?: string;
+      verified?: boolean;
+      password?: string;
+      passwordHash?: string;
+      hasPassword?: boolean;
+    };
+
+    const storedHash =
+      String(rawUser.password || "").trim() ||
+      String(rawUser.passwordHash || "").trim();
+
+    if (!storedHash) {
       return NextResponse.json(
         {
           error:
-            "এই ইমেইলটি Google দিয়ে নিবন্ধিত। অনুগ্রহ করে Google দিয়ে লগইন করুন অথবা পাসওয়ার্ড রিসেট করুন।",
+            "এই ইমেইলটি Google দিয়ে নিবন্ধিত। অনুগ্রহ করে Google দিয়ে লগইন করুন অথবা পাসওয়ার্ড রিসেট করুন।",
         },
         { status: 400 }
       );
     }
 
-    const isPasswordValid = await bcrypt.compare(password, user.password);
+    const isPasswordValid = await bcrypt.compare(String(password), storedHash);
 
     if (!isPasswordValid) {
       return NextResponse.json(
@@ -69,15 +92,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    user.lastLoginAt = new Date();
-    await user.save();
+    const now = new Date();
+    const db = mongoose.connection.db;
+    if (db) {
+      await db
+        .collection("users")
+        .updateOne(
+          { email: normalizedEmail },
+          { $set: { lastLoginAt: now, lastActiveAt: now, updatedAt: now } }
+        );
+    } else {
+      await User.updateOne(
+        { email: normalizedEmail },
+        { $set: { lastLoginAt: now, lastActiveAt: now, updatedAt: now } }
+      );
+    }
 
     const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
     const token = createSignedSessionToken(
       {
-        email: user.email,
-        name: user.name,
-        provider: user.provider || "email",
+        email: rawUser.email,
+        name: rawUser.name || normalizedEmail.split("@")[0],
+        provider: rawUser.provider || "email",
         role: "Customer",
         exp: Date.now() + sevenDaysMs,
       },
@@ -89,10 +125,15 @@ export async function POST(req: NextRequest) {
         success: true,
         message: "লগইন সফল হয়েছে।",
         user: {
-          id: user._id.toString(),
-          name: user.name,
-          email: user.email,
-          provider: user.provider || "email",
+          id: String(rawUser._id),
+          name: rawUser.name || normalizedEmail.split("@")[0],
+          email: rawUser.email,
+          phone: rawUser.phone || "",
+          district: rawUser.district || "",
+          address: rawUser.address || "",
+          verified: rawUser.verified ?? true,
+          provider: rawUser.provider || "email",
+          hasPassword: true,
         },
       },
       { status: 200 }

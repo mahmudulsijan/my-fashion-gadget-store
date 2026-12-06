@@ -1145,6 +1145,14 @@ const t = {
   }, []);
 
   useEffect(() => {
+  if (!customerUser) return;
+  setProfileNameInput(customerUser.name || "");
+  setProfilePhoneInput(customerUser.phone || "");
+  setProfileDistrictInput(customerUser.district || "");
+  setProfileAddressInput(customerUser.address || "");
+}, [customerUser, isAccountModalOpen]);
+
+  useEffect(() => {
     if (loadingProducts) return;
     try {
       const savedY = sessionStorage.getItem(SCROLL_STORAGE_KEY);
@@ -1965,26 +1973,66 @@ useEffect(() => {
     setIsAccountModalOpen(true);
   };
 
-  const handleSaveAccountProfile = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customerUser) return;
-    const updated: CustomerProfile = {
-      ...customerUser,
-      name: profileNameInput.trim() || customerUser.name,
-      phone: profilePhoneInput.trim(),
-      district: profileDistrictInput.trim() || "Mymensingh",
-      address: profileAddressInput.trim(),
-    };
-    persistCustomerProfile(updated);
-    setAccountSavedNotice(
-      lang === "bn"
-        ? "প্রোফাইল ও ঠিকানা সফলভাবে সংরক্ষিত হয়েছে।"
-        : "Profile & address details saved successfully."
-    );
-    notify(
-      lang === "bn" ? "অ্যাকাউন্ট তথ্য আপডেট হয়েছে" : "Account details updated"
-    );
+const handleSaveAccountProfile = async (e: React.FormEvent) => {
+  e.preventDefault();
+  if (!customerUser) return;
+  setAccountSavedNotice("");
+
+  const updated: CustomerProfile = {
+    ...customerUser,
+    name: profileNameInput.trim() || customerUser.name,
+    phone: profilePhoneInput.trim(),
+    district: profileDistrictInput.trim() || "Mymensingh",
+    address: profileAddressInput.trim(),
   };
+
+  const targetEmail = String(customerUser?.email || "").trim().toLowerCase();
+
+  if (targetEmail) {
+    try {
+      const res = await fetch("/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: targetEmail,
+          name: updated.name,
+          phone: updated.phone,
+          district: updated.district,
+          address: updated.address,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok || !data?.success) {
+        setAccountSavedNotice(
+          data?.message ||
+            (lang === "bn"
+              ? "সার্ভারে প্রোফাইল সেভ করা যায়নি।"
+              : "Could not save profile to server.")
+        );
+        return;
+      }
+    } catch {
+      setAccountSavedNotice(
+        lang === "bn"
+          ? "নেটওয়ার্ক সমস্যা হয়েছে, আবার চেষ্টা করুন।"
+          : "Network error. Please try again."
+      );
+      return;
+    }
+  }
+
+  persistCustomerProfile(updated);
+  setAccountSavedNotice(
+    lang === "bn"
+      ? "প্রোফাইল ও ঠিকানা সফলভাবে সংরক্ষিত হয়েছে।"
+      : "Profile & address details saved successfully."
+  );
+  notify(
+    lang === "bn" ? "অ্যাকাউন্ট তথ্য আপডেট হয়েছে" : "Account details updated"
+  );
+};
 
   const handleCreateOrUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2121,7 +2169,7 @@ useEffect(() => {
               `${BRAND_NAME} Member`,
             email: String(data.user.email).trim().toLowerCase(),
             phone: String(data.user.phone || ""),
-            password: loginPassword,
+            
             district: String(
               data.user.district || customerDistrict || "Mymensingh"
             ),
@@ -5121,1603 +5169,1547 @@ const selectedWalletInfo =
         </div>
       )}
 
-      {/* Account Dashboard & Auth Modal */}
-      {isMounted && isAccountModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto">
-          {customerUser ? (
+     {/* Account Dashboard & Auth Modal */}
+{isMounted && isAccountModalOpen && (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-4 overflow-y-auto">
+    {customerUser ? (
+      <div
+        className={`relative w-full max-w-xl rounded-2xl border overflow-hidden shadow-lg my-auto ${t.surface} ${
+          isLight ? "border-zinc-200" : "border-zinc-800"
+        }`}
+      >
+        {/* Top Account Header */}
+        <div
+          className={`relative px-5 py-4 sm:px-6 sm:py-5 border-b ${
+            isLight
+              ? "bg-white border-zinc-200 text-[#111114]"
+              : "bg-[#121216] border-zinc-800 text-white"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setIsAccountModalOpen(false);
+              setAccountSection("menu");
+              setActiveBottomTab("home");
+            }}
+            aria-label="Close account modal"
+            className={`absolute top-4 right-4 w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
+          >
+            <X className="w-4 h-4" />
+          </button>
+
+          <div className="flex items-center gap-3.5 pr-9">
             <div
-              className={`relative w-full max-w-2xl rounded-3xl overflow-hidden shadow-2xl my-auto ${t.surface}`}
+              className={`w-12 h-12 rounded-xl flex items-center justify-center text-lg font-bold uppercase shrink-0 border ${
+                isLight
+                  ? "bg-zinc-900 text-white border-zinc-900"
+                  : "bg-zinc-100 text-zinc-950 border-zinc-100"
+              }`}
             >
+              {(customerUser?.name || "U").charAt(0)}
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3
+                  className={`text-base sm:text-lg font-bold truncate ${t.titleText}`}
+                >
+                  {customerUser?.name ||
+                    (lang === "bn" ? "আমার অ্যাকাউন্ট" : "My Account")}
+                </h3>
+
+                {customerUser?.provider === "google" &&
+                  !customerUser?.hasPassword && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasswordSetupError("");
+                        setPasswordSetupSuccess("");
+                        setAccountSection("password");
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>
+                        {lang === "bn" ? "পাসওয়ার্ড সেট করুন" : "Set Password"}
+                      </span>
+                    </button>
+                  )}
+
+                {customerUser?.hasPassword && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>
+                      {lang === "bn" ? "পাসওয়ার্ড সক্রিয়" : "Password Active"}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {customerUser?.email && (
+                <p className={`text-xs truncate mt-0.5 ${t.mutedText}`}>
+                  {customerUser?.email}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Compact Inline Summary Row */}
+          <div
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1 mt-4 pt-3 border-t text-xs ${
+              isLight ? "border-zinc-100" : "border-zinc-800/80"
+            } ${t.mutedText}`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setAccountSection("orders");
+                void loadAccountOrders(customerUser);
+              }}
+              className="hover:underline cursor-pointer"
+            >
+              <strong className={`font-semibold ${t.titleText}`}>
+                {userOrders.length}
+              </strong>{" "}
+              {lang === "bn" ? "অর্ডার" : "Orders"}
+            </button>
+
+            <span>•</span>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAccountSection("orders");
+                void loadAccountOrders(customerUser);
+              }}
+              className="hover:underline cursor-pointer"
+            >
+              <strong className={`font-semibold ${t.titleText}`}>
+                {inProgressOrdersCount}
+              </strong>{" "}
+              {lang === "bn" ? "চলমান" : "In progress"}
+            </button>
+
+            <span>•</span>
+
+            <button
+              type="button"
+              onClick={() => setAccountSection("wishlist")}
+              className="hover:underline cursor-pointer"
+            >
+              <strong className={`font-semibold ${t.titleText}`}>
+                {wishlist.length}
+              </strong>{" "}
+              {lang === "bn" ? "উইশলিস্ট" : "Wishlist"}
+            </button>
+          </div>
+        </div>
+
+        {/* Account Body */}
+        <div
+          className={`p-4 sm:p-5 space-y-4 max-h-[65vh] overflow-y-auto ${
+            isLight ? "bg-[#F6F6F8]" : "bg-[#0D0D10]"
+          }`}
+        >
+          {accountSection !== "menu" && (
+            <div
+              className={`flex items-center justify-between gap-2 pb-2.5 border-b ${
+                isLight ? "border-zinc-200" : "border-zinc-800"
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setAccountSection("menu");
+                  setAccountSavedNotice("");
+                  setPasswordSetupError("");
+                  setPasswordSetupSuccess("");
+                }}
+                className={`text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer ${t.pillBtn}`}
+              >
+                {lang === "bn" ? "← মেনুতে ফিরুন" : "← Back to Menu"}
+              </button>
+              <span className={`text-xs font-semibold uppercase ${t.mutedText}`}>
+                {accountSection}
+              </span>
+            </div>
+          )}
+
+          {accountSection === "menu" && (
+            <div className="space-y-3">
+              {customerUser?.provider === "google" &&
+                !customerUser?.hasPassword && (
+                  <div
+                    className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surface} ${
+                      isLight ? "border-zinc-200" : "border-zinc-800"
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <Lock
+                        className={`w-4 h-4 mt-0.5 shrink-0 ${t.mutedText}`}
+                      />
+                      <div>
+                        <p className={`text-xs sm:text-sm font-semibold ${t.titleText}`}>
+                          {lang === "bn"
+                            ? "ইমেইল ও পাসওয়ার্ড দিয়েও লগইনের জন্য পাসওয়ার্ড সেট করুন"
+                            : "Set a password for direct email & password login"}
+                        </p>
+                        <p className={`text-xs mt-0.5 ${t.mutedText}`}>
+                          {lang === "bn"
+                            ? "একবার পাসওয়ার্ড সেট করলে Google ছাড়াও সরাসরি লগইন করতে পারবেন।"
+                            : "Once set, you can sign in with either Google or your password."}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPasswordSetupError("");
+                        setPasswordSetupSuccess("");
+                        setAccountSection("password");
+                      }}
+                      className={`text-xs font-bold px-3.5 py-2 rounded-lg shrink-0 cursor-pointer ${t.silverCta}`}
+                    >
+                      {lang === "bn" ? "পাসওয়ার্ড সেট করুন" : "Set Password"}
+                    </button>
+                  </div>
+                )}
+
               <div
-                className={`relative p-5 sm:p-6 border-b ${
+                className={`rounded-xl border divide-y overflow-hidden ${t.surface} ${
                   isLight
-                    ? "bg-white border-zinc-200 text-[#111114]"
-                    : "bg-[#121216] border-zinc-800 text-white"
+                    ? "border-zinc-200 divide-zinc-100"
+                    : "border-zinc-800 divide-zinc-800/80"
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => {
-                    setIsAccountModalOpen(false);
-                    setAccountSection("menu");
-                    setActiveBottomTab("home");
+                    setAccountSection("orders");
+                    void loadAccountOrders(customerUser);
                   }}
-                  aria-label="Close account modal"
-                  className={`absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
                 >
-                  <X className="w-4 h-4" />
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <Package className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>{lang === "bn" ? "আমার অর্ডার" : "My Orders"}</span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>
+                    {userOrders.length} ›
+                  </span>
                 </button>
 
-                <div className="flex items-center gap-4 pr-8">
-                  <div
-                    className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-xl sm:text-2xl font-black uppercase shrink-0 border-2 ${
-                      isLight
-                        ? "bg-zinc-900 text-white border-zinc-300"
-                        : "bg-zinc-100 text-zinc-950 border-zinc-700"
-                    }`}
-                  >
-                    {(customerUser?.name || "U").charAt(0)}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p
-                        className={`text-[10px] font-bold tracking-[0.18em] uppercase ${t.mutedText}`}
-                      >
-                        {lang === "bn" ? "আমার অ্যাকাউন্ট" : "MEMBER PROFILE"}
-                      </p>
-                      {customerUser?.provider === "google" && !customerUser?.hasPassword && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPasswordSetupError("");
-                              setPasswordSetupSuccess("");
-                              setAccountSection("password");
-                            }}
-                            className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 cursor-pointer"
-                          >
-                            <KeyRound className="w-2.5 h-2.5" />
-                            <span>
-                              {lang === "bn"
-                                ? "পাসওয়ার্ড সেট করুন"
-                                : "Set Password"}
-                            </span>
-                          </button>
-                        )}
-                      {customerUser?.hasPassword && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                          <ShieldCheck className="w-2.5 h-2.5" />
-                          <span>
-                            {lang === "bn"
-                              ? "পাসওয়ার্ড সক্রিয়"
-                              : "Password Active"}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                    <h3
-                      className={`text-xl sm:text-2xl font-extrabold truncate mt-0.5 ${t.titleText}`}
+                <button
+                  type="button"
+                  onClick={() => setAccountSection("dues")}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <Wallet className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>{lang === "bn" ? "বকেয়া হিসাব" : "Old Dues"}</span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>›</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAccountSection("wishlist")}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <Heart className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>{lang === "bn" ? "উইশলিস্ট" : "Wishlist"}</span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>
+                    {wishlist.length} ›
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAccountSection("reviews")}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <Star className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>{lang === "bn" ? "আমার রিভিউ" : "My Reviews"}</span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>›</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAccountSection("addresses")}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <MapPin className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>{lang === "bn" ? "ডেলিভারি ঠিকানা" : "Addresses"}</span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>›</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAccountSection("profile")}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <User className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>{lang === "bn" ? "প্রোফাইল তথ্য" : "Profile"}</span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>›</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordSetupError("");
+                    setPasswordSetupSuccess("");
+                    setAccountSection("password");
+                  }}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <KeyRound className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>
+                      {customerUser?.hasPassword
+                        ? lang === "bn"
+                          ? "পাসওয়ার্ড পরিবর্তন"
+                          : "Change Password"
+                        : lang === "bn"
+                        ? "পাসওয়ার্ড সেট করুন"
+                        : "Set Password"}
+                    </span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>›</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAccountSection("settings")}
+                  className={`w-full px-4 py-3 flex items-center justify-between text-left text-sm transition cursor-pointer ${
+                    isLight ? "hover:bg-zinc-50" : "hover:bg-zinc-900/70"
+                  }`}
+                >
+                  <span className={`flex items-center gap-3 font-medium ${t.titleText}`}>
+                    <Settings className={`w-4 h-4 ${t.mutedText}`} />
+                    <span>{lang === "bn" ? "সেটিংস" : "Settings"}</span>
+                  </span>
+                  <span className={`text-xs ${t.mutedText}`}>›</span>
+                </button>
+              </div>
+
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={handleCustomerLogout}
+                  className={`w-full py-2.5 px-4 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 text-rose-600 dark:text-rose-400 transition cursor-pointer ${t.surface} ${
+                    isLight
+                      ? "border-zinc-200 hover:bg-rose-50/60"
+                      : "border-zinc-800 hover:bg-rose-950/20"
+                  }`}
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>{lang === "bn" ? "সাইন আউট" : "Sign out"}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {accountSection === "password" && (
+            <form
+              onSubmit={handleCreateOrUpdatePassword}
+              className={`p-4 sm:p-5 rounded-xl border space-y-3.5 ${t.surface} ${
+                isLight ? "border-zinc-200" : "border-zinc-800"
+              }`}
+            >
+              <div>
+                <h4 className={`text-sm sm:text-base font-bold ${t.titleText}`}>
+                  {customerUser?.hasPassword
+                    ? lang === "bn"
+                      ? "পাসওয়ার্ড আপডেট করুন"
+                      : "Update Password"
+                    : lang === "bn"
+                    ? "পাসওয়ার্ড তৈরি করুন"
+                    : "Create Password"}
+                </h4>
+                <p className={`text-xs mt-0.5 ${t.mutedText}`}>
+                  {lang === "bn"
+                    ? `${customerUser?.email} অ্যাকাউন্টের জন্য নতুন পাসওয়ার্ড দিন।`
+                    : `Set a password for ${customerUser?.email} to sign in with email & password.`}
+                </p>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className={`text-xs font-semibold block ${t.titleText}`}>
+                    {lang === "bn" ? "নতুন পাসওয়ার্ড *" : "New Password *"}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showNewPasswordInput ? "text" : "password"}
+                      required
+                      minLength={6}
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      placeholder={
+                        lang === "bn"
+                          ? "কমপক্ষে ৬ অক্ষর"
+                          : "At least 6 characters"
+                      }
+                      className={`w-full rounded-lg px-3 py-2 pr-9 text-xs sm:text-sm outline-none ${t.input}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPasswordInput((v) => !v)}
+                      className={`absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer ${t.mutedText}`}
                     >
-                      {customerUser?.name}
-                    </h3>
-                    {customerUser?.email && (
-                      <p
-                        className={`text-xs sm:text-sm truncate ${t.mutedText}`}
-                      >
-                        {customerUser?.email}
-                      </p>
-                    )}
+                      {showNewPasswordInput ? (
+                        <Eye className="w-4 h-4" />
+                      ) : (
+                        <EyeOff className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5 sm:gap-3 mt-5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountSection("orders");
-                      void loadAccountOrders(customerUser);
-                    }}
-                    className={`rounded-2xl p-3 text-left transition cursor-pointer ${t.surfaceAlt} ${
-                      isLight ? "hover:border-zinc-400" : "hover:border-zinc-600"
-                    }`}
-                  >
-                    <p
-                      className={`text-lg sm:text-xl font-black ${t.titleText}`}
-                    >
-                      {userOrders.length}
-                    </p>
-                    <p className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}>
-                      {lang === "bn" ? "অর্ডার" : "Orders"}
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountSection("orders");
-                      void loadAccountOrders(customerUser);
-                    }}
-                    className={`rounded-2xl p-3 text-left transition cursor-pointer ${t.surfaceAlt} ${
-                      isLight ? "hover:border-zinc-400" : "hover:border-zinc-600"
-                    }`}
-                  >
-                    <p
-                      className={`text-lg sm:text-xl font-black ${t.titleText}`}
-                    >
-                      {inProgressOrdersCount}
-                    </p>
-                    <p className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}>
-                      {lang === "bn" ? "চলমান" : "In progress"}
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setAccountSection("wishlist")}
-                    className={`rounded-2xl p-3 text-left transition cursor-pointer ${t.surfaceAlt} ${
-                      isLight ? "hover:border-zinc-400" : "hover:border-zinc-600"
-                    }`}
-                  >
-                    <p
-                      className={`text-lg sm:text-xl font-black ${t.titleText}`}
-                    >
-                      {wishlist.length}
-                    </p>
-                    <p className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}>
-                      {lang === "bn" ? "উইশলিস্ট" : "Wishlist"}
-                    </p>
-                  </button>
+                <div className="space-y-1">
+                  <label className={`text-xs font-semibold block ${t.titleText}`}>
+                    {lang === "bn"
+                      ? "পাসওয়ার্ড নিশ্চিত করুন *"
+                      : "Confirm Password *"}
+                  </label>
+                  <input
+                    type={showNewPasswordInput ? "text" : "password"}
+                    required
+                    minLength={6}
+                    value={confirmNewPasswordInput}
+                    onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
+                    placeholder={
+                      lang === "bn"
+                        ? "আবার পাসওয়ার্ড লিখুন"
+                        : "Re-enter password"
+                    }
+                    className={`w-full rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+                  />
                 </div>
               </div>
 
-              <div
-                className={`p-4 sm:p-6 space-y-4 max-h-[62vh] overflow-y-auto ${
-                  isLight ? "bg-[#F4F4F6]" : "bg-[#0C0C0F]"
-                }`}
+              {passwordSetupError && (
+                <p className="text-xs font-medium text-rose-500">
+                  {passwordSetupError}
+                </p>
+              )}
+
+              {passwordSetupSuccess && (
+                <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{passwordSetupSuccess}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={savingPasswordSetup}
+                className={`text-xs sm:text-sm font-bold px-4 py-2 rounded-lg disabled:opacity-50 cursor-pointer ${t.silverCta}`}
               >
-                {accountSection !== "menu" && (
+                {savingPasswordSetup
+                  ? lang === "bn"
+                    ? "সেভ হচ্ছে..."
+                    : "Saving..."
+                  : customerUser?.hasPassword
+                  ? lang === "bn"
+                    ? "পাসওয়ার্ড আপডেট করুন"
+                    : "Update Password"
+                  : lang === "bn"
+                  ? "পাসওয়ার্ড সেভ করুন"
+                  : "Save Password"}
+              </button>
+            </form>
+          )}
+
+          {accountSection === "orders" && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h4 className={`text-sm font-bold ${t.titleText}`}>
+                  {lang === "bn" ? "আমার অর্ডারসমূহ" : "My Orders"}
+                </h4>
+                <Link
+                  href="/track-order"
+                  onClick={() => {
+                    rememberCurrentScroll();
+                    setIsAccountModalOpen(false);
+                  }}
+                  className={`text-xs font-semibold underline ${t.titleText}`}
+                >
+                  {lang === "bn" ? "অর্ডার ট্র্যাক করুন →" : "Track Order →"}
+                </Link>
+              </div>
+
+              {loadingUserOrders ? (
+                <p className={`text-xs py-2 ${t.mutedText}`}>
+                  {lang === "bn" ? "অর্ডার লোড হচ্ছে..." : "Loading orders..."}
+                </p>
+              ) : userOrders.length === 0 ? (
+                <div
+                  className={`p-4 rounded-xl border text-xs ${t.surface} ${
+                    isLight ? "border-zinc-200" : "border-zinc-800"
+                  } ${t.mutedText}`}
+                >
+                  {lang === "bn"
+                    ? "এখনো কোনো অর্ডার পাওয়া যায়নি।"
+                    : "No orders found for your account yet."}
+                </div>
+              ) : (
+                userOrders.map((ord: any) => (
                   <div
-                    className={`flex items-center justify-between gap-2 pb-2 border-b ${
+                    key={ord._id}
+                    className={`p-3.5 rounded-xl border flex items-start justify-between gap-3 ${t.surface} ${
                       isLight ? "border-zinc-200" : "border-zinc-800"
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountSection("menu");
-                        setAccountSavedNotice("");
-                        setPasswordSetupError("");
-                        setPasswordSetupSuccess("");
-                      }}
-                      className={`text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer ${t.pillBtn}`}
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className={`text-xs font-bold truncate ${t.titleText}`}>
+                          #{ord.orderId || ord._id}
+                        </p>
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded border ${
+                            isLight
+                              ? "bg-zinc-100 border-zinc-200 text-zinc-700"
+                              : "bg-zinc-900 border-zinc-800 text-zinc-300"
+                          }`}
+                        >
+                          {ord.status || "Pending"}
+                        </span>
+                      </div>
+                      <p className={`text-xs truncate ${t.mutedText}`}>
+                        {(ord.items || [])
+                          .map((i: any) => `${i.name} ×${i.quantity}`)
+                          .join(", ")}
+                      </p>
+                      {(ord.createdAt || ord.paymentMethod) && (
+                        <p className={`text-[11px] ${t.mutedText}`}>
+                          {[
+                            ord.paymentMethod
+                              ? String(ord.paymentMethod).toUpperCase()
+                              : "",
+                            ord.createdAt
+                              ? new Date(ord.createdAt).toLocaleDateString()
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </p>
+                      )}
+                    </div>
+                    <span
+                      className={`text-xs sm:text-sm font-bold shrink-0 ${t.titleText}`}
                     >
-                      {lang === "bn"
-                        ? "← অ্যাকাউন্ট মেনু"
-                        : "← Back to Account Menu"}
-                    </button>
-                    <span className={`text-xs font-bold uppercase ${t.mutedText}`}>
-                      {accountSection}
+                      ৳{Number(ord.totalAmount || 0).toLocaleString()}
                     </span>
                   </div>
-                )}
-
-                {accountSection === "menu" && (
-                  <>
-                    {customerUser?.provider === "google" &&
-                      !customerUser?.hasPassword && (
-                        <div
-                          className={`p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surface}`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <div
-                              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${t.pillBtn}`}
-                            >
-                              <Lock className="w-4 h-4" />
-                            </div>
-                            <div>
-                              <p
-                                className={`text-xs sm:text-sm font-bold ${t.titleText}`}
-                              >
-                                {lang === "bn"
-                                  ? "Google লগইনের পর অ্যাকাউন্ট পাসওয়ার্ড সেট করুন"
-                                  : "Create a password for your Google-linked account"}
-                              </p>
-                              <p
-                                className={`text-[11px] sm:text-xs mt-0.5 ${t.mutedText}`}
-                              >
-                                {lang === "bn"
-                                  ? "পাসওয়ার্ড সেট করলে ইমেইল ও পাসওয়ার্ড দিয়েও সহজে লগইন করতে পারবেন।"
-                                  : "Set a password once to also sign in directly with email and password."}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPasswordSetupError("");
-                              setPasswordSetupSuccess("");
-                              setAccountSection("password");
-                            }}
-                            className={`text-xs font-extrabold px-4 py-2 rounded-xl shrink-0 cursor-pointer ${t.silverCta}`}
-                          >
-                            {lang === "bn"
-                              ? "পাসওয়ার্ড তৈরি করুন"
-                              : "Set Password"}
-                          </button>
-                        </div>
-                      )}
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAccountSection("orders");
-                          void loadAccountOrders(customerUser);
-                        }}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                            isLight
-                              ? "bg-zinc-900 text-white"
-                              : "bg-zinc-100 text-zinc-950"
-                          }`}
-                        >
-                          <Package className="w-5 h-5" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {lang === "bn" ? "আমার অর্ডার" : "My Orders"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAccountSection("dues")}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
-                        >
-                          <Wallet className="w-5 h-5" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {lang === "bn" ? "বকেয়া হিসাব" : "Old Dues"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAccountSection("wishlist")}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
-                        >
-                          <Heart className="w-5 h-5 text-rose-500" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {lang === "bn" ? "উইশলিস্ট" : "Wishlist"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAccountSection("reviews")}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
-                        >
-                          <Star className="w-5 h-5 text-amber-500" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {lang === "bn" ? "আমার রিভিউ" : "My Reviews"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAccountSection("addresses")}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
-                        >
-                          <MapPin className="w-5 h-5" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {lang === "bn" ? "ঠিকানা" : "Addresses"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAccountSection("profile")}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
-                        >
-                          <User className="w-5 h-5" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {lang === "bn" ? "প্রোফাইল" : "Profile"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPasswordSetupError("");
-                          setPasswordSetupSuccess("");
-                          setAccountSection("password");
-                        }}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
-                        >
-                          <KeyRound className="w-5 h-5" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {customerUser?.hasPassword
-                            ? lang === "bn"
-                              ? "পাসওয়ার্ড বদলান"
-                              : "Change Pass"
-                            : lang === "bn"
-                            ? "পাসওয়ার্ড সেট"
-                            : "Set Password"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setAccountSection("settings")}
-                        className={`p-3.5 rounded-2xl flex flex-col items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} ${
-                          isLight
-                            ? "hover:border-zinc-400"
-                            : "hover:border-zinc-600"
-                        }`}
-                      >
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center ${t.pillBtn}`}
-                        >
-                          <Settings className="w-5 h-5" />
-                        </div>
-                        <span className={`text-xs font-bold ${t.titleText}`}>
-                          {lang === "bn" ? "সেটিংস" : "Settings"}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleCustomerLogout}
-                        className={`col-span-2 sm:col-span-4 p-3 rounded-2xl flex items-center justify-center gap-2 text-center transition cursor-pointer ${t.surface} hover:border-rose-500/60`}
-                      >
-                        <LogOut className="w-4 h-4 text-rose-500" />
-                        <span className="text-xs font-extrabold text-rose-500">
-                          {lang === "bn" ? "সাইন আউট" : "Sign out"}
-                        </span>
-                      </button>
-                    </div>
-                  </>
-                )}
-
-                {accountSection === "password" && (
-                  <form
-                    onSubmit={handleCreateOrUpdatePassword}
-                    className={`p-4 sm:p-5 rounded-2xl space-y-3.5 ${t.surface}`}
-                  >
-                    <div>
-                      <h4
-                        className={`text-sm sm:text-base font-extrabold ${t.titleText}`}
-                      >
-                        {customerUser?.hasPassword
-                          ? lang === "bn"
-                            ? "নতুন পাসওয়ার্ড আপডেট করুন"
-                            : "Update Account Password"
-                          : lang === "bn"
-                          ? "নতুন পাসওয়ার্ড তৈরি করুন"
-                          : "Create Account Password"}
-                      </h4>
-                      <p className={`text-xs mt-0.5 ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? `অ্যাকাউন্ট (${customerUser?.email})-এর জন্য একটি শক্তিশালী পাসওয়ার্ড সেট করুন।`
-                          : `Set a password for ${customerUser?.email} so you can sign in with email & password anytime.`}
-                      </p>
-                    </div>
-
-                    <div className="grid sm:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <label
-                          className={`text-xs font-bold block ${t.titleText}`}
-                        >
-                          {lang === "bn" ? "নতুন পাসওয়ার্ড *" : "New Password *"}
-                        </label>
-                        <div className="relative">
-                          <input
-                            type={showNewPasswordInput ? "text" : "password"}
-                            required
-                            minLength={6}
-                            value={newPasswordInput}
-                            onChange={(e) => setNewPasswordInput(e.target.value)}
-                            placeholder={
-                              lang === "bn"
-                                ? "কমপক্ষে ৬ অক্ষর"
-                                : "At least 6 characters"
-                            }
-                            className={`w-full rounded-xl px-3.5 py-2.5 pr-10 text-xs sm:text-sm outline-none ${t.input}`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowNewPasswordInput((v) => !v)}
-                            className={`absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer ${t.mutedText}`}
-                          >
-                            {showNewPasswordInput ? (
-                              <Eye className="w-4 h-4" />
-                            ) : (
-                              <EyeOff className="w-4 h-4" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1">
-                        <label
-                          className={`text-xs font-bold block ${t.titleText}`}
-                        >
-                          {lang === "bn"
-                            ? "পাসওয়ার্ড নিশ্চিত করুন *"
-                            : "Confirm Password *"}
-                        </label>
-                        <input
-                          type={showNewPasswordInput ? "text" : "password"}
-                          required
-                          minLength={6}
-                          value={confirmNewPasswordInput}
-                          onChange={(e) =>
-                            setConfirmNewPasswordInput(e.target.value)
-                          }
-                          placeholder={
-                            lang === "bn"
-                              ? "আবার পাসওয়ার্ড লিখুন"
-                              : "Re-enter password"
-                          }
-                          className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
-                        />
-                      </div>
-                    </div>
-
-                    {passwordSetupError && (
-                      <p className="text-xs font-semibold text-rose-500">
-                        {passwordSetupError}
-                      </p>
-                    )}
-
-                    {passwordSetupSuccess && (
-                      <p className="text-xs font-semibold text-emerald-500 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>{passwordSetupSuccess}</span>
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={savingPasswordSetup}
-                      className={`text-xs sm:text-sm font-extrabold px-5 py-2.5 rounded-xl disabled:opacity-50 cursor-pointer ${t.silverCta}`}
-                    >
-                      {savingPasswordSetup
-                        ? lang === "bn"
-                          ? "সেভ হচ্ছে..."
-                          : "Saving..."
-                        : customerUser?.hasPassword
-                        ? lang === "bn"
-                          ? "পাসওয়ার্ড আপডেট করুন"
-                          : "Update Password"
-                        : lang === "bn"
-                        ? "পাসওয়ার্ড সেভ করুন"
-                        : "Save Password"}
-                    </button>
-                  </form>
-                )}
-
-                {accountSection === "orders" && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h4 className={`text-sm font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "আমার অর্ডারসমূহ" : "My Orders"}
-                      </h4>
-                      <Link
-                        href="/track-order"
-                        onClick={() => {
-                          rememberCurrentScroll();
-                          setIsAccountModalOpen(false);
-                        }}
-                        className={`text-xs font-bold underline ${t.titleText}`}
-                      >
-                        {lang === "bn"
-                          ? "বিস্তারিত ট্র্যাক করুন →"
-                          : "Full Track Order Page →"}
-                      </Link>
-                    </div>
-                    {loadingUserOrders ? (
-                      <p className={`text-xs ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "অর্ডার লোড হচ্ছে..."
-                          : "Loading orders..."}
-                      </p>
-                    ) : userOrders.length === 0 ? (
-                      <div
-                        className={`p-4 rounded-2xl text-xs ${t.surface} ${t.mutedText}`}
-                      >
-                        {lang === "bn"
-                          ? "এখনো কোনো অর্ডার পাওয়া যায়নি।"
-                          : "No orders found for your account yet."}
-                      </div>
-                    ) : (
-                      userOrders.map((ord) => (
-                        <div
-                          key={ord._id}
-                          className={`p-3.5 rounded-2xl flex items-center justify-between gap-3 ${t.surface}`}
-                        >
-                          <div className="min-w-0">
-                            <p
-                              className={`text-xs font-bold truncate ${t.titleText}`}
-                            >
-                              #{ord.orderId || ord._id} •{" "}
-                              {ord.status || "Pending"}
-                            </p>
-                            <p className={`text-[11px] truncate ${t.mutedText}`}>
-                              {(ord.items || [])
-                                .map((i) => `${i.name} ×${i.quantity}`)
-                                .join(", ")}
-                            </p>
-                          </div>
-                          <span
-                            className={`text-xs font-extrabold shrink-0 ${t.titleText}`}
-                          >
-                            ৳{Number(ord.totalAmount || 0).toLocaleString()}
-                          </span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-
-                {accountSection === "dues" && (
-                  <div className={`p-4 rounded-2xl space-y-2 ${t.surface}`}>
-                    <h4 className={`text-sm font-bold ${t.titleText}`}>
-                      {lang === "bn" ? "বকেয়া হিসাব (Old Dues)" : "Old Dues"}
-                    </h4>
-                    <p className={`text-xs ${t.mutedText}`}>
-                      {lang === "bn"
-                        ? "আপনার অ্যাকাউন্টে কোনো পূর্বের বকেয়া (৳0) নেই।"
-                        : "You have no pending old dues (৳0) on your account."}
-                    </p>
-                  </div>
-                )}
-
-                {accountSection === "wishlist" && (
-                  <div className="space-y-2.5">
-                    <h4 className={`text-sm font-bold ${t.titleText}`}>
-                      {lang === "bn"
-                        ? `সেভ করা উইশলিস্ট (${wishlist.length})`
-                        : `Saved Wishlist (${wishlist.length})`}
-                    </h4>
-                    {wishlist.length === 0 ? (
-                      <p className={`text-xs ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "উইশলিস্টে কোনো প্রোডাক্ট নেই।"
-                          : "Your wishlist is currently empty."}
-                      </p>
-                    ) : (
-                      products
-                        .filter((p) => wishlist.includes(p.id))
-                        .map((item) => (
-                          <div
-                            key={item.id}
-                            className={`p-3 rounded-2xl flex items-center justify-between gap-3 ${t.surface}`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <img
-                                src={item.image}
-                                alt={item.name}
-                                loading="lazy"
-                                decoding="async"
-                                className="w-11 h-11 rounded-xl object-cover shrink-0"
-                              />
-                              <div className="min-w-0">
-                                <p
-                                  className={`text-xs font-bold truncate ${t.titleText}`}
-                                >
-                                  {item.name}
-                                </p>
-                                <p className={`text-xs ${t.mutedText}`}>
-                                  ৳{item.price}
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setIsAccountModalOpen(false);
-                                addToCart(item, true);
-                              }}
-                              className={`text-xs font-extrabold px-3 py-1.5 rounded-xl cursor-pointer ${t.silverCta}`}
-                            >
-                              {lang === "bn" ? "কার্টে নিন" : "Add"}
-                            </button>
-                          </div>
-                        ))
-                    )}
-                  </div>
-                )}
-
-                {accountSection === "reviews" && (
-                  <div className="space-y-2.5">
-                    <h4 className={`text-sm font-bold ${t.titleText}`}>
-                      {lang === "bn" ? "কাস্টমার ও আমার রিভিউ" : "Reviews"}
-                    </h4>
-                    {reviews.length === 0 ? (
-                      <p className={`text-xs ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "এখনো কোনো অনুমোদিত রিভিউ নেই।"
-                          : "No approved reviews posted yet."}
-                      </p>
-                    ) : (
-                      reviews.slice(0, 6).map((r) => (
-                        <div
-                          key={r.id}
-                          className={`p-3 rounded-2xl space-y-1 ${t.surface}`}
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className={`text-xs font-bold ${t.titleText}`}>
-                              {r.name}
-                            </span>
-                            <span className="text-xs text-amber-500 font-bold">
-                              {r.rating} ★
-                            </span>
-                          </div>
-                          <p className={`text-xs ${t.bodyText}`}>{r.comment}</p>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-
-                {(accountSection === "profile" ||
-                  accountSection === "addresses") && (
-                  <form
-                    onSubmit={handleSaveAccountProfile}
-                    className={`p-4 sm:p-5 rounded-2xl space-y-3 ${t.surface}`}
-                  >
-                    <h4 className={`text-sm font-bold ${t.titleText}`}>
-                      {accountSection === "addresses"
-                        ? lang === "bn"
-                          ? "ডেলিভারি ঠিকানা আপডেট"
-                          : "Saved Delivery Address"
-                        : lang === "bn"
-                        ? "প্রোফাইল তথ্য"
-                        : "Profile Information"}
-                    </h4>
-                    <input
-                      type="text"
-                      value={profileNameInput}
-                      onChange={(e) => setProfileNameInput(e.target.value)}
-                      placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
-                      className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
-                    />
-                    <input
-                      type="tel"
-                      value={profilePhoneInput}
-                      onChange={(e) => setProfilePhoneInput(e.target.value)}
-                      placeholder={
-                        lang === "bn" ? "মোবাইল নম্বর" : "Phone Number"
-                      }
-                      className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
-                    />
-                    <input
-                      type="text"
-                      value={profileDistrictInput}
-                      onChange={(e) => setProfileDistrictInput(e.target.value)}
-                      placeholder={lang === "bn" ? "জেলা" : "District"}
-                      className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
-                    />
-                    <textarea
-                      rows={2}
-                      value={profileAddressInput}
-                      onChange={(e) => setProfileAddressInput(e.target.value)}
-                      placeholder={
-                        lang === "bn" ? "বিস্তারিত ঠিকানা" : "Full Address"
-                      }
-                      className={`w-full rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
-                    />
-                    {accountSavedNotice && (
-                      <p className="text-xs text-emerald-500 font-semibold">
-                        {accountSavedNotice}
-                      </p>
-                    )}
-                    <button
-                      type="submit"
-                      className={`text-xs sm:text-sm font-extrabold px-5 py-2.5 rounded-xl cursor-pointer ${t.silverCta}`}
-                    >
-                      {lang === "bn" ? "সেভ করুন" : "Save Changes"}
-                    </button>
-                  </form>
-                )}
-
-                {accountSection === "settings" && (
-                  <div className="space-y-3">
-                    <h4 className={`text-sm font-bold ${t.titleText}`}>
-                      {lang === "bn" ? "অ্যাকাউন্ট ও অ্যাপ সেটিংস" : "Settings"}
-                    </h4>
-                    <div
-                      className={`p-3.5 rounded-2xl flex items-center justify-between ${t.surface}`}
-                    >
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "থিম মোড" : "Theme Mode"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={toggleThemeMode}
-                        className={`text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer ${t.pillBtn}`}
-                      >
-                        {isLight ? "Light → Night" : "Night → Light"}
-                      </button>
-                    </div>
-                    <div
-                      className={`p-3.5 rounded-2xl flex items-center justify-between ${t.surface}`}
-                    >
-                      <span className={`text-xs font-bold ${t.titleText}`}>
-                        {lang === "bn" ? "ভাষা (Language)" : "Language"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={toggleLanguage}
-                        className={`text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer ${t.pillBtn}`}
-                      >
-                        {lang === "bn" ? "বাংলা → English" : "English → বাংলা"}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+                ))
+              )}
             </div>
-          ) : (
-            <div
-              className={`relative w-full max-w-[440px] rounded-[28px] overflow-hidden my-auto ${t.authCard}`}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAccountModalOpen(false);
-                  setRegStep("details");
-                  setForgotStep("email");
-                  setActiveBottomTab("home");
-                }}
-                aria-label="Close modal"
-                className={`absolute top-4 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
-              >
-                <X className="w-4 h-4" />
-              </button>
+          )}
 
-              <div className="relative z-10 px-5 sm:px-7 pt-7 pb-6">
-                <div className="flex flex-col items-center text-center mb-5">
-                  <img
-                    src={LOGO_SRC}
-                    alt={BRAND_NAME}
-                    loading="lazy"
-                    decoding="async"
-                    className="h-11 w-auto object-contain mb-2"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display =
-                        "none";
-                    }}
-                  />
-                  <h2
-                    className={`text-xl sm:text-2xl font-black tracking-[0.18em] leading-tight ${t.titleText}`}
-                  >
-                    {BRAND_NAME}
-                  </h2>
-                  <p
-                    className={`text-[10px] tracking-[0.16em] font-semibold uppercase mt-1 ${t.mutedText}`}
-                  >
-                    {lang === "bn" ? "মেম্বার পোর্টাল" : "CUSTOMER PORTAL"}
+          {accountSection === "dues" &&
+            (() => {
+              const dueOrders = (userOrders || []).filter((ord: any) => {
+                const st = String(ord?.status || "").toLowerCase();
+                const paySt = String(ord?.paymentStatus || "").toLowerCase();
+                return (
+                  paySt === "due" ||
+                  paySt === "unpaid" ||
+                  paySt === "partial" ||
+                  st === "due"
+                );
+              });
+
+              const totalDueAmount = dueOrders.reduce((sum: number, ord: any) => {
+                const dueVal =
+                  typeof ord?.dueAmount === "number"
+                    ? ord.dueAmount
+                    : Math.max(
+                        0,
+                        Number(ord?.totalAmount || 0) -
+                          Number(ord?.paidAmount || 0)
+                      );
+                return sum + dueVal;
+              }, 0);
+
+              return (
+                <div
+                  className={`p-4 rounded-xl border space-y-2 ${t.surface} ${
+                    isLight ? "border-zinc-200" : "border-zinc-800"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className={`text-sm font-bold ${t.titleText}`}>
+                      {lang === "bn" ? "বকেয়া হিসাব" : "Old Dues"}
+                    </h4>
+                    <span className={`text-sm font-bold ${t.titleText}`}>
+                      ৳{totalDueAmount.toLocaleString()}
+                    </span>
+                  </div>
+                  <p className={`text-xs ${t.mutedText}`}>
+                    {totalDueAmount > 0
+                      ? lang === "bn"
+                        ? `${dueOrders.length}টি অর্ডারে মোট ৳${totalDueAmount.toLocaleString()} বকেয়া রয়েছে।`
+                        : `You have ৳${totalDueAmount.toLocaleString()} due across ${dueOrders.length} order(s).`
+                      : lang === "bn"
+                      ? "আপনার অ্যাকাউন্টে কোনো বকেয়া নেই।"
+                      : "You have no pending dues on your account."}
                   </p>
                 </div>
+              );
+            })()}
 
-                <div className="text-center mb-5">
-                  {authMode === "login" && (
-                    <>
-                      <h3
-                        className={`text-lg sm:text-xl font-bold tracking-tight ${t.titleText}`}
-                      >
-                        {lang === "bn" ? "অ্যাকাউন্টে লগইন করুন" : "Sign In to Account"}
-                      </h3>
-                      <p className={`text-xs mt-1 ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "অর্ডার ট্র্যাক ও চেকআউট করতে ইমেইল ও পাসওয়ার্ড দিন"
-                          : "Enter your email and password to manage orders & checkout"}
-                      </p>
-                    </>
-                  )}
-
-                  {authMode === "register" && (
-                    <>
-                      <h3
-                        className={`text-lg sm:text-xl font-bold tracking-tight ${t.titleText}`}
-                      >
-                        {regStep === "details"
-                          ? lang === "bn"
-                            ? "নতুন অ্যাকাউন্ট তৈরি করুন"
-                            : "Create Your Account"
-                          : regStep === "otp"
-                          ? lang === "bn"
-                            ? "Gmail ভেরিফিকেশন"
-                            : "Verify Your Gmail"
-                          : lang === "bn"
-                          ? "পাসওয়ার্ড সেট করুন"
-                          : "Set Account Password"}
-                      </h3>
-                      <p className={`text-xs mt-1 ${t.mutedText}`}>
-                        {regStep === "details"
-                          ? lang === "bn"
-                            ? "ধাপ ১/৩: আপনার নাম ও Gmail ঠিকানা দিন"
-                            : "Step 1 of 3: Enter your name and Gmail address"
-                          : regStep === "otp"
-                          ? lang === "bn"
-                            ? "ধাপ ২/৩: Gmail-এ পাঠানো কোডটি যাচাই করুন"
-                            : "Step 2 of 3: Enter the OTP sent to your Gmail"
-                          : lang === "bn"
-                          ? "ধাপ ৩/৩: অ্যাকাউন্টের জন্য নতুন পাসওয়ার্ড দিন"
-                          : "Step 3 of 3: Create a password to finish registration"}
-                      </p>
-                    </>
-                  )}
-
-                  {authMode === "forgot" && (
-                    <>
-                      <h3
-                        className={`text-lg sm:text-xl font-bold tracking-tight ${t.titleText}`}
-                      >
-                        {lang === "bn" ? "পাসওয়ার্ড রিসেট" : "Reset Password"}
-                      </h3>
-                      <p className={`text-xs mt-1 ${t.mutedText}`}>
-                        {forgotStep === "email"
-                          ? lang === "bn"
-                            ? "আপনার রেজিস্টার্ড Gmail-এ ভেরিফিকেশন কোড পাঠান"
-                            : "Send a verification code to your registered Gmail"
-                          : lang === "bn"
-                          ? "Gmail-এ পাওয়া কোড ও নতুন পাসওয়ার্ড দিন"
-                          : "Enter the Gmail code and set a new password"}
-                      </p>
-                    </>
-                  )}
-                </div>
-
-                <div
-                  className={`rounded-[22px] p-4 sm:p-5 space-y-3.5 ${t.authPanel}`}
-                >
-                {authMode === "forgot" && (
-  <div className="space-y-3">
-    {forgotStep === "email" ? (
-      <form onSubmit={handleForgotPassword} className="space-y-3">
-        <input
-          type="email"
-          required
-          placeholder={
-            lang === "bn"
-              ? "আপনার রেজিস্টার্ড Gmail দিন *"
-              : "Enter your registered Gmail *"
-          }
-          value={forgotIdentifier}
-          onChange={(e) => setForgotIdentifier(e.target.value)}
-          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
-        />
-
-        <button
-          type="submit"
-          disabled={authSubmitting}
-          className="w-full rounded-xl bg-zinc-950 py-2.5 text-sm font-bold text-white transition hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-        >
-          {authSubmitting
-            ? lang === "bn"
-              ? "কোড পাঠানো হচ্ছে..."
-              : "Sending Code..."
-            : lang === "bn"
-            ? "Gmail-এ রিসেট কোড পাঠান"
-            : "Send Reset Code to Gmail"}
-        </button>
-      </form>
-    ) : (
-      <form onSubmit={handleConfirmOtpPasswordReset} className="space-y-2.5">
-        <input
-          type="text"
-          inputMode="numeric"
-          maxLength={6}
-          required
-          placeholder={
-            lang === "bn"
-              ? "ইমেইলে আসা ৬ ডিজিটের কোড দিন *"
-              : "Enter 6-digit code from email *"
-          }
-          value={forgotOtpCode}
-          onChange={(e) => setForgotOtpCode(e.target.value)}
-          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
-        />
-
-        <input
-          type="password"
-          required
-          placeholder={
-            lang === "bn"
-              ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) *"
-              : "New password (min 6 chars) *"
-          }
-          value={resetDirectPassword}
-          onChange={(e) => setResetDirectPassword(e.target.value)}
-          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
-        />
-
-        <input
-          type="password"
-          required
-          placeholder={
-            lang === "bn"
-              ? "নতুন পাসওয়ার্ড আবার দিন *"
-              : "Confirm new password *"
-          }
-          value={resetDirectConfirm}
-          onChange={(e) => setResetDirectConfirm(e.target.value)}
-          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
-        />
-
-        <button
-          type="submit"
-          disabled={resettingPassword}
-          className="w-full rounded-xl bg-zinc-950 py-2.5 text-sm font-bold text-white transition hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-        >
-          {resettingPassword
-            ? lang === "bn"
-              ? "কোড যাচাই ও রিসেট হচ্ছে..."
-              : "Verifying & Resetting..."
-            : lang === "bn"
-            ? "কোড যাচাই ও পাসওয়ার্ড রিসেট করুন"
-            : "Verify Code & Reset Password"}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setForgotStep("email")}
-          className="w-full text-center text-xs font-medium text-zinc-500 hover:text-zinc-800 cursor-pointer"
-        >
-          {lang === "bn"
-            ? "← ইমেইল পরিবর্তন করুন বা আবার কোড পাঠান"
-            : "← Change email or resend code"}
-        </button>
-      </form>
-    )}
-  </div>
-)}
-                  {authMode === "login" && (
-                    <form onSubmit={handleStandardLogin} className="space-y-3">
-                      <div
-                        className={`relative flex items-center rounded-xl px-3.5 h-11 transition ${t.authField}`}
-                      >
-                        <Mail className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
-                        <input
-                          type="email"
-                          required
-                          placeholder={
-                            lang === "bn" ? "ইমেইল ঠিকানা" : "Email Address"
-                          }
-                          value={loginIdentifier}
-                          onChange={(e) => setLoginIdentifier(e.target.value)}
-                          className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+          {accountSection === "wishlist" && (
+            <div className="space-y-2.5">
+              <h4 className={`text-sm font-bold ${t.titleText}`}>
+                {lang === "bn"
+                  ? `উইশলিস্ট (${wishlist.length})`
+                  : `Wishlist (${wishlist.length})`}
+              </h4>
+              {wishlist.length === 0 ? (
+                <p className={`text-xs ${t.mutedText}`}>
+                  {lang === "bn"
+                    ? "উইশলিস্টে কোনো প্রোডাক্ট নেই।"
+                    : "Your wishlist is currently empty."}
+                </p>
+              ) : (
+                products
+                  .filter((p) => wishlist.includes(p.id))
+                  .map((item) => (
+                    <div
+                      key={item.id}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${t.surface} ${
+                        isLight ? "border-zinc-200" : "border-zinc-800"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={item.image}
+                          alt={item.name}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-11 h-11 rounded-lg object-cover shrink-0"
                         />
+                        <div className="min-w-0">
+                          <p
+                            className={`text-xs font-bold truncate ${t.titleText}`}
+                          >
+                            {item.name}
+                          </p>
+                          <p className={`text-xs ${t.mutedText}`}>
+                            ৳{item.price}
+                          </p>
+                        </div>
                       </div>
-
-                      <div
-                        className={`relative flex items-center rounded-xl px-3.5 h-11 transition ${t.authField}`}
-                      >
-                        <KeyRound
-                          className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
-                        />
-                        <input
-                          type={showPassword ? "text" : "password"}
-                          required
-                          placeholder={
-                            lang === "bn" ? "পাসওয়ার্ড" : "Password"
-                          }
-                          value={loginPassword}
-                          onChange={(e) => setLoginPassword(e.target.value)}
-                          className={`w-full bg-transparent text-xs sm:text-sm outline-none pr-2 ${t.titleText}`}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((s) => !s)}
-                          aria-label="Toggle password visibility"
-                          className={`cursor-pointer shrink-0 ${t.mutedText}`}
-                        >
-                          {showPassword ? (
-                            <Eye className="w-4 h-4" />
-                          ) : (
-                            <EyeOff className="w-4 h-4" />
-                          )}
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between text-[11px] sm:text-xs pt-0.5">
-                        <label
-                          className={`inline-flex items-center gap-2 cursor-pointer select-none ${t.bodyText}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={rememberMe}
-                            onChange={(e) => setRememberMe(e.target.checked)}
-                            className="w-3.5 h-3.5 rounded cursor-pointer"
-                          />
-                          <span>
-                            {lang === "bn" ? "মনে রাখুন" : "Remember Me"}
-                          </span>
-                        </label>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAuthMode("forgot");
-                            setForgotStep("email");
-                            setForgotOtpCode("");
-                            setForgotIdentifier(loginIdentifier);
-                            setForgotNotice("");
-                            setLoginError("");
-                          }}
-                          className={`font-semibold transition cursor-pointer ${t.titleText}`}
-                        >
-                          {lang === "bn"
-                            ? "পাসওয়ার্ড ভুলে গেছেন?"
-                            : "Forgot Password?"}
-                        </button>
-                      </div>
-
-                      {loginError && (
-                        <p className="text-xs text-rose-500 font-medium">
-                          {loginError}
-                        </p>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={authSubmitting}
-                        className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${t.silverCta}`}
-                      >
-                        <span>
-                          {authSubmitting
-                            ? lang === "bn"
-                              ? "লগইন হচ্ছে..."
-                              : "Signing In..."
-                            : lang === "bn"
-                            ? "লগইন"
-                            : "Login"}
-                        </span>
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-
-                      <div className="flex items-center gap-3 py-0.5">
-                        <span
-                          className={`h-[1px] flex-1 ${
-                            isLight ? "bg-zinc-200" : "bg-zinc-800"
-                          }`}
-                        />
-                        <span className={`text-[11px] ${t.mutedText}`}>
-                          {lang === "bn" ? "অথবা" : "or"}
-                        </span>
-                        <span
-                          className={`h-[1px] flex-1 ${
-                            isLight ? "bg-zinc-200" : "bg-zinc-800"
-                          }`}
-                        />
-                      </div>
-
-                      <div className="flex justify-center">
-                        <button
-                          type="button"
-                          onClick={() => handleGoogleAuth(false)}
-                          className={`h-11 px-6 rounded-full text-xs sm:text-sm font-semibold flex items-center justify-center gap-2.5 transition cursor-pointer ${t.googleBtn}`}
-                        >
-                          <GoogleBrandIcon />
-                          <span>
-                            {lang === "bn"
-                              ? "Google দিয়ে সাইন ইন করুন"
-                              : "Sign in with Google"}
-                          </span>
-                        </button>
-                      </div>
-
-                      <p className={`text-center text-xs pt-1 ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "অ্যাকাউন্ট নেই? "
-                          : "Don't have an account? "}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAuthMode("register");
-                            setRegStep("details");
-                            setRegOtpCode("");
-                            setLoginError("");
-                          }}
-                          className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
-                        >
-                          {lang === "bn" ? "সাইন আপ" : "Sign Up"}
-                        </button>
-                      </p>
-                    </form>
-                  )}
-
-                  {authMode === "register" && (
-                    <div className="space-y-3">
-                      {regStep === "details" && (
-                        <form onSubmit={handleSendSignupOtp} className="space-y-2.5">
-                          <div
-                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
-                          >
-                            <User className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
-                            <input
-                              type="text"
-                              required
-                              placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
-                              value={regName}
-                              onChange={(e) => setRegName(e.target.value)}
-                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
-                            />
-                          </div>
-
-                          <div
-                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
-                          >
-                            <Mail className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
-                            <input
-                              type="email"
-                              required
-                              placeholder={
-                                lang === "bn"
-                                  ? "Gmail ঠিকানা (example@gmail.com)"
-                                  : "Gmail Address (example@gmail.com)"
-                              }
-                              value={regEmail}
-                              onChange={(e) => setRegEmail(e.target.value)}
-                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
-                            />
-                          </div>
-
-                          {loginError && (
-                            <p className="text-xs text-rose-500 font-medium">
-                              {loginError}
-                            </p>
-                          )}
-
-                          <button
-                            type="submit"
-                            disabled={otpSending}
-                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
-                          >
-                            {otpSending
-                              ? lang === "bn"
-                                ? "কোড পাঠানো হচ্ছে..."
-                                : "Sending Code..."
-                              : lang === "bn"
-                              ? "Gmail-এ OTP কোড পাঠান"
-                              : "Send Gmail Verification Code"}
-                          </button>
-                        </form>
-                      )}
-
-                      {regStep === "otp" && (
-                       <form onSubmit={handleVerifySignupOtp} className="space-y-2.5">
-                          <div
-                            className={`p-3 rounded-xl text-xs space-y-1 ${t.surfaceAlt}`}
-                          >
-                            <p className={`font-semibold ${t.titleText}`}>
-                              {lang === "bn"
-                                ? "ভেরিফিকেশন কোড পাঠানো হয়েছে:"
-                                : "Verification code sent to:"}
-                            </p>
-                            <p className={t.mutedText}>{regEmail}</p>
-                          </div>
-
-                          <div
-                            className={`flex items-center rounded-xl px-3.5 h-11 ${t.authField}`}
-                          >
-                            <KeyRound
-                              className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
-                            />
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              required
-                              maxLength={6}
-                              placeholder={
-                                lang === "bn"
-                                  ? "৬ সংখ্যার OTP কোড লিখুন"
-                                  : "Enter 6-digit OTP code"
-                              }
-                              value={regOtpCode}
-                              onChange={(e) =>
-                                setRegOtpCode(e.target.value.replace(/\D/g, ""))
-                              }
-                              className={`w-full bg-transparent text-sm font-mono tracking-[0.25em] outline-none ${t.titleText}`}
-                            />
-                          </div> 
-
-                          {loginError && (
-                            <p className="text-xs text-rose-500 font-medium">
-                              {loginError}
-                            </p>
-                          )}
-
-                          <button
-                            type="submit"
-                            disabled={otpVerifying}
-                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
-                          >
-                            {otpVerifying
-                              ? lang === "bn"
-                                ? "যাচাই হচ্ছে..."
-                                : "Verifying..."
-                              : lang === "bn"
-                              ? "কোড ভেরিফাই করুন"
-                              : "Verify Code & Continue"}
-                          </button>
-
-                          <div className="flex items-center justify-between text-[11px] pt-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRegStep("details");
-                                setRegOtpCode("");
-                                setLoginError("");
-                              }}
-                              className={`underline cursor-pointer ${t.mutedText}`}
-                            >
-                              {lang === "bn"
-                                ? "← ইমেইল পরিবর্তন করুন"
-                                : "← Change Gmail"}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={otpSending}
-                              onClick={(e) => void handleSendSignupOtp(e)}
-                              className={`font-semibold underline cursor-pointer ${t.titleText}`}
-                            >
-                              {otpSending
-                                ? lang === "bn"
-                                  ? "পাঠানো হচ্ছে..."
-                                  : "Resending..."
-                                : lang === "bn"
-                                ? "আবার কোড পাঠান"
-                                : "Resend Code"}
-                            </button>
-                          </div>
-                        </form>
-                      )}
-
-                      {regStep === "password" && (
-                        <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-500">
-                            <CheckCircle2 className="w-4 h-4 shrink-0" />
-                            <span>
-                              {lang === "bn"
-                                ? `${regEmail} ভেরিফাইড! এবার পাসওয়ার্ড সেট করুন।`
-                                : `${regEmail} verified! Now set your password.`}
-                            </span>
-                          </div>
-
-                          <div
-                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
-                          >
-                            <Lock className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`} />
-                            <input
-                              type={showPassword ? "text" : "password"}
-                              required
-                              minLength={6}
-                              placeholder={
-                                lang === "bn"
-                                  ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
-                                  : "Create Password (min 6 chars)"
-                              }
-                              value={regPassword}
-                              onChange={(e) => setRegPassword(e.target.value)}
-                              className={`w-full bg-transparent text-xs sm:text-sm outline-none pr-2 ${t.titleText}`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowPassword((s) => !s)}
-                              aria-label="Toggle password visibility"
-                              className={`cursor-pointer shrink-0 ${t.mutedText}`}
-                            >
-                              {showPassword ? (
-                                <Eye className="w-4 h-4" />
-                              ) : (
-                                <EyeOff className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
-
-                          <div
-                            className={`flex items-center rounded-xl px-3.5 h-10 ${t.authField}`}
-                          >
-                            <KeyRound
-                              className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
-                            />
-                            <input
-                              type={showPassword ? "text" : "password"}
-                              required
-                              minLength={6}
-                              placeholder={
-                                lang === "bn"
-                                  ? "পাসওয়ার্ড নিশ্চিত করুন"
-                                  : "Confirm Password"
-                              }
-                              value={regConfirmPassword}
-                              onChange={(e) =>
-                                setRegConfirmPassword(e.target.value)
-                              }
-                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
-                            />
-                          </div>
-
-                          <label
-                            className={`inline-flex items-center gap-2 text-[11px] cursor-pointer pt-0.5 ${t.bodyText}`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={agreeTerms}
-                              onChange={(e) => setAgreeTerms(e.target.checked)}
-                              className="rounded cursor-pointer"
-                            />
-                            <span>
-                              {lang === "bn"
-                                ? "Terms & Conditions-এ সম্মত আছি"
-                                : "Agree to Terms & Conditions"}
-                            </span>
-                          </label>
-
-                          {loginError && (
-                            <p className="text-xs text-rose-500 font-medium">
-                              {loginError}
-                            </p>
-                          )}
-
-                          <button
-                            type="submit"
-                            disabled={authSubmitting}
-                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
-                          >
-                            {authSubmitting
-                              ? lang === "bn"
-                                ? "তৈরি হচ্ছে..."
-                                : "Creating Account..."
-                              : lang === "bn"
-                              ? "পাসওয়ার্ড সেট ও সাইন আপ সম্পন্ন করুন"
-                              : "Set Password & Complete Sign Up"}
-                          </button>
-                        </form>
-                      )}
-
-                      <p className={`text-center text-xs pt-1 ${t.mutedText}`}>
-                        {lang === "bn"
-                          ? "ইতোমধ্যে অ্যাকাউন্ট আছে? "
-                          : "Already have an account? "}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAuthMode("login");
-                            setRegStep("details");
-                            setRegOtpCode("");
-                            setLoginError("");
-                          }}
-                          className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
-                        >
-                          {lang === "bn" ? "লগইন" : "Login"}
-                        </button>
-                      </p>
-                    </div>
-                  )}
-
-               {false && authMode === "forgot" && (
-                    <div className="space-y-3">
-                      {forgotStep === "email" ? (
-                        <form
-                          onSubmit={handleSendResetOtp}
-                          className="space-y-3"
-                        >
-                          <div
-                            className={`flex items-center rounded-xl px-3.5 h-11 ${t.authField}`}
-                          >
-                            <Mail
-                              className={`w-4 h-4 mr-3 shrink-0 ${t.mutedText}`}
-                            />
-                            <input
-                              type="email"
-                              required
-                              placeholder={
-                                lang === "bn"
-                                  ? "আপনার রেজিস্টার্ড Gmail ঠিকানা"
-                                  : "Your Registered Gmail Address"
-                              }
-                              value={forgotIdentifier}
-                              onChange={(e) => setForgotIdentifier(e.target.value)}
-                              className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
-                            />
-                          </div>
-                          
-                          <button
-                            type="submit"
-                            disabled={authSubmitting}
-                            className={`w-full h-11 rounded-xl disabled:opacity-50 font-extrabold text-sm transition cursor-pointer ${t.silverCta}`}
-                          >
-                            {authSubmitting
-                              ? lang === "bn"
-                                ? "কোড পাঠানো হচ্ছে..."
-                                : "Sending Code..."
-                              : lang === "bn"
-                              ? "Gmail-এ রিসেট কোড পাঠান"
-                              : "Send Reset Code to Gmail"}
-                          </button>
-                        </form>
-                      ) : (
-                        <form
-                          onSubmit={handleConfirmOtpPasswordReset}
-                          className={`p-3 rounded-xl space-y-2.5 text-xs ${t.surfaceAlt}`}
-                        >
-                          {forgotNotice && (
-                            <p className="text-emerald-600 dark:text-emerald-400 font-medium">
-                              {forgotNotice}
-                            </p>
-                          )}
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            required
-                            maxLength={6}
-                            value={forgotOtpCode}
-                            onChange={(e) =>
-                              setForgotOtpCode(e.target.value.replace(/\D/g, ""))
-                            }
-                            placeholder={
-                              lang === "bn"
-                                ? "Gmail-এ পাওয়া ৬ সংখ্যার কোড"
-                                : "6-digit Gmail verification code"
-                            }
-                            className={`w-full rounded-xl px-3 py-2 text-xs font-mono tracking-[0.2em] outline-none ${t.input}`}
-                          />
-                          <input
-                            type="password"
-                            required
-                            minLength={6}
-                            value={resetDirectPassword}
-                            onChange={(e) =>
-                              setResetDirectPassword(e.target.value)
-                            }
-                            placeholder={
-                              lang === "bn"
-                                ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
-                                : "New password (min 6 chars)"
-                            }
-                            className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                          />
-                          <input
-                            type="password"
-                            required
-                            minLength={6}
-                            value={resetDirectConfirm}
-                            onChange={(e) =>
-                              setResetDirectConfirm(e.target.value)
-                            }
-                            placeholder={
-                              lang === "bn"
-                                ? "কনফার্ম নতুন পাসওয়ার্ড"
-                                : "Confirm new password"
-                            }
-                            className={`w-full rounded-xl px-3 py-2 text-xs outline-none ${t.input}`}
-                          />
-                          <button
-                            type="submit"
-                            disabled={resettingPassword}
-                            className={`w-full h-9 rounded-xl font-extrabold text-xs cursor-pointer ${t.silverCta}`}
-                          >
-                            {resettingPassword
-                              ? lang === "bn"
-                                ? "আপডেট হচ্ছে..."
-                                : "Updating..."
-                              : lang === "bn"
-                              ? "পাসওয়ার্ড রিসেট করুন"
-                              : "Reset Password"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setForgotStep("email");
-                              setForgotOtpCode("");
-                              setLoginError("");
-                            }}
-                            className={`w-full text-center text-[11px] underline cursor-pointer ${t.mutedText}`}
-                          >
-                            {lang === "bn"
-                              ? "← ইমেইল পরিবর্তন বা আবার কোড পাঠান"
-                              : "← Change Gmail or Resend Code"}
-                          </button>
-                        </form>
-                      )}
-
-                      {loginError && (
-                        <p className="text-xs text-rose-500 font-medium">
-                          {loginError}
-                        </p>
-                      )}
-
-                      <div className="flex justify-center pt-1">
-                        <button
-                          type="button"
-                          onClick={() => handleGoogleAuth(false)}
-                          className={`h-10 px-5 rounded-full text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${t.googleBtn}`}
-                        >
-                          <GoogleBrandIcon />
-                          <span>
-                            {lang === "bn"
-                              ? "Google দিয়ে লগইন করুন"
-                              : "Sign in with Google"}
-                          </span>
-                        </button>
-                      </div>
-
                       <button
                         type="button"
                         onClick={() => {
-                          setAuthMode("login");
-                          setForgotStep("email");
-                          setForgotOtpCode("");
-                          setLoginError("");
+                          setIsAccountModalOpen(false);
+                          addToCart(item, true);
                         }}
-                        className={`w-full text-center text-xs underline underline-offset-4 cursor-pointer ${t.bodyText}`}
+                        className={`text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer ${t.silverCta}`}
                       >
-                        {lang === "bn" ? "← লগইনে ফিরুন" : "← Back to Login"}
+                        {lang === "bn" ? "কার্টে নিন" : "Add"}
                       </button>
                     </div>
+                  ))
+              )}
+            </div>
+          )}
+
+          {accountSection === "reviews" &&
+            (() => {
+              const userEmailLower = String(customerUser?.email || "")
+                .trim()
+                .toLowerCase();
+              const userNameLower = String(customerUser?.name || "")
+                .trim()
+                .toLowerCase();
+
+              const myReviews = (reviews || []).filter((r: any) => {
+                const rEmail = String(r?.email || r?.userEmail || "")
+                  .trim()
+                  .toLowerCase();
+                const rName = String(r?.name || r?.userName || "")
+                  .trim()
+                  .toLowerCase();
+                if (userEmailLower && rEmail) return rEmail === userEmailLower;
+                if (userNameLower && rName) return rName === userNameLower;
+                return false;
+              });
+
+              return (
+                <div className="space-y-2.5">
+                  <h4 className={`text-sm font-bold ${t.titleText}`}>
+                    {lang === "bn"
+                      ? `আমার রিভিউ (${myReviews.length})`
+                      : `My Reviews (${myReviews.length})`}
+                  </h4>
+
+                  {myReviews.length === 0 ? (
+                    <div
+                      className={`p-4 rounded-xl border text-xs ${t.surface} ${
+                        isLight ? "border-zinc-200" : "border-zinc-800"
+                      } ${t.mutedText}`}
+                    >
+                      {lang === "bn"
+                        ? "আপনার অ্যাকাউন্ট থেকে এখনো কোনো রিভিউ দেওয়া হয়নি।"
+                        : "You haven't posted any reviews yet."}
+                    </div>
+                  ) : (
+                    myReviews.map((r: any) => (
+                      <div
+                        key={r.id || r._id}
+                        className={`p-3 rounded-xl border space-y-1 ${t.surface} ${
+                          isLight ? "border-zinc-200" : "border-zinc-800"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-xs font-bold truncate ${t.titleText}`}
+                          >
+                            {r.productName ||
+                              r.name ||
+                              (lang === "bn" ? "রিভিউ" : "Review")}
+                          </span>
+                          <span className="text-xs font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                            {r.rating} ★
+                          </span>
+                        </div>
+                        <p className={`text-xs ${t.bodyText}`}>{r.comment}</p>
+                      </div>
+                    ))
                   )}
                 </div>
+              );
+            })()}
+
+          {(accountSection === "profile" || accountSection === "addresses") && (
+            <form
+              onSubmit={handleSaveAccountProfile}
+              className={`p-4 sm:p-5 rounded-xl border space-y-3 ${t.surface} ${
+                isLight ? "border-zinc-200" : "border-zinc-800"
+              }`}
+            >
+              <h4 className={`text-sm font-bold ${t.titleText}`}>
+                {accountSection === "addresses"
+                  ? lang === "bn"
+                    ? "ডেলিভারি ঠিকানা"
+                    : "Delivery Address"
+                  : lang === "bn"
+                  ? "প্রোফাইল তথ্য"
+                  : "Profile Information"}
+              </h4>
+              <input
+                type="text"
+                value={profileNameInput}
+                onChange={(e) => setProfileNameInput(e.target.value)}
+                placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
+                className={`w-full rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+              />
+              <input
+                type="tel"
+                value={profilePhoneInput}
+                onChange={(e) => setProfilePhoneInput(e.target.value)}
+                placeholder={lang === "bn" ? "মোবাইল নম্বর" : "Phone Number"}
+                className={`w-full rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+              />
+              <input
+                type="text"
+                value={profileDistrictInput}
+                onChange={(e) => setProfileDistrictInput(e.target.value)}
+                placeholder={lang === "bn" ? "জেলা" : "District"}
+                className={`w-full rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+              />
+              <textarea
+                rows={2}
+                value={profileAddressInput}
+                onChange={(e) => setProfileAddressInput(e.target.value)}
+                placeholder={
+                  lang === "bn" ? "বিস্তারিত ঠিকানা" : "Full Address"
+                }
+                className={`w-full rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+              />
+              {accountSavedNotice && (
+                <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                  {accountSavedNotice}
+                </p>
+              )}
+              <button
+                type="submit"
+                className={`text-xs sm:text-sm font-bold px-4 py-2 rounded-lg cursor-pointer ${t.silverCta}`}
+              >
+                {lang === "bn" ? "সেভ করুন" : "Save Changes"}
+              </button>
+            </form>
+          )}
+
+          {accountSection === "settings" && (
+            <div className="space-y-2.5">
+              <h4 className={`text-sm font-bold ${t.titleText}`}>
+                {lang === "bn" ? "সেটিংস" : "Settings"}
+              </h4>
+              <div
+                className={`p-3.5 rounded-xl border flex items-center justify-between ${t.surface} ${
+                  isLight ? "border-zinc-200" : "border-zinc-800"
+                }`}
+              >
+                <span className={`text-xs sm:text-sm font-medium ${t.titleText}`}>
+                  {lang === "bn" ? "থিম মোড" : "Theme Mode"}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleThemeMode}
+                  className={`text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer ${t.pillBtn}`}
+                >
+                  {isLight ? "Light → Night" : "Night → Light"}
+                </button>
+              </div>
+
+              <div
+                className={`p-3.5 rounded-xl border flex items-center justify-between ${t.surface} ${
+                  isLight ? "border-zinc-200" : "border-zinc-800"
+                }`}
+              >
+                <span className={`text-xs sm:text-sm font-medium ${t.titleText}`}>
+                  {lang === "bn" ? "ভাষা" : "Language"}
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleLanguage}
+                  className={`text-xs font-semibold px-3 py-1.5 rounded-lg cursor-pointer ${t.pillBtn}`}
+                >
+                  {lang === "bn" ? "বাংলা → English" : "English → বাংলা"}
+                </button>
               </div>
             </div>
           )}
         </div>
-      )}
+      </div>
+    ) : (
+      /* Auth Card */
+      <div
+        className={`relative w-full max-w-[420px] rounded-2xl border overflow-hidden shadow-xl my-auto ${t.authCard} ${
+          isLight ? "border-zinc-200" : "border-zinc-800"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setIsAccountModalOpen(false);
+            setRegStep("details");
+            setForgotStep("email");
+            setActiveBottomTab("home");
+          }}
+          aria-label="Close modal"
+          className={`absolute top-4 right-4 z-20 w-8 h-8 rounded-lg flex items-center justify-center transition cursor-pointer ${t.pillBtn}`}
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        <div className="relative z-10 px-5 sm:px-6 pt-6 pb-6">
+          <div className="flex flex-col items-center text-center mb-4">
+            <img
+              src={LOGO_SRC}
+              alt={BRAND_NAME}
+              loading="lazy"
+              decoding="async"
+              className="h-10 w-auto object-contain mb-2"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = "none";
+              }}
+            />
+            <h2
+              className={`text-lg sm:text-xl font-black tracking-[0.14em] leading-tight ${t.titleText}`}
+            >
+              {BRAND_NAME}
+            </h2>
+          </div>
+
+          <div className="text-center mb-4">
+            {authMode === "login" && (
+              <>
+                <h3
+                  className={`text-base sm:text-lg font-bold ${t.titleText}`}
+                >
+                  {lang === "bn" ? "অ্যাকাউন্টে লগইন করুন" : "Sign In"}
+                </h3>
+                <p className={`text-xs mt-0.5 ${t.mutedText}`}>
+                  {lang === "bn"
+                    ? "অর্ডার ও চেকআউটের জন্য ইমেইল ও পাসওয়ার্ড দিন"
+                    : "Sign in with your email and password"}
+                </p>
+              </>
+            )}
+
+            {authMode === "register" && (
+              <>
+                <h3
+                  className={`text-base sm:text-lg font-bold ${t.titleText}`}
+                >
+                  {regStep === "details"
+                    ? lang === "bn"
+                      ? "নতুন অ্যাকাউন্ট তৈরি করুন"
+                      : "Create Account"
+                    : regStep === "otp"
+                    ? lang === "bn"
+                      ? "Gmail ভেরিফিকেশন"
+                      : "Verify Gmail"
+                    : lang === "bn"
+                    ? "পাসওয়ার্ড সেট করুন"
+                    : "Set Password"}
+                </h3>
+                <p className={`text-xs mt-0.5 ${t.mutedText}`}>
+                  {regStep === "details"
+                    ? lang === "bn"
+                      ? "ধাপ ১/৩: নাম ও Gmail দিন"
+                      : "Step 1 of 3: Name & Gmail"
+                    : regStep === "otp"
+                    ? lang === "bn"
+                      ? "ধাপ ২/৩: Gmail-এ পাঠানো কোড দিন"
+                      : "Step 2 of 3: Enter 6-digit code"
+                    : lang === "bn"
+                    ? "ধাপ ৩/৩: পাসওয়ার্ড সেট করুন"
+                    : "Step 3 of 3: Create password"}
+                </p>
+              </>
+            )}
+
+            {authMode === "forgot" && (
+              <>
+                <h3
+                  className={`text-base sm:text-lg font-bold ${t.titleText}`}
+                >
+                  {lang === "bn" ? "পাসওয়ার্ড রিসেট" : "Reset Password"}
+                </h3>
+                <p className={`text-xs mt-0.5 ${t.mutedText}`}>
+                  {forgotStep === "email"
+                    ? lang === "bn"
+                      ? "আপনার রেজিস্টার্ড Gmail-এ কোড পাঠান"
+                      : "Send a reset code to your registered Gmail"
+                    : lang === "bn"
+                    ? "কোড ও নতুন পাসওয়ার্ড দিন"
+                    : "Enter code and new password"}
+                </p>
+              </>
+            )}
+          </div>
+
+          <div
+            className={`rounded-xl border p-4 space-y-3.5 ${t.authPanel} ${
+              isLight ? "border-zinc-200" : "border-zinc-800"
+            }`}
+          >
+            {authMode === "forgot" && (
+              <div className="space-y-3">
+                {forgotStep === "email" ? (
+                  <form onSubmit={handleForgotPassword} className="space-y-3">
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <Mail
+                        className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`}
+                      />
+                      <input
+                        type="email"
+                        required
+                        placeholder={
+                          lang === "bn"
+                            ? "আপনার রেজিস্টার্ড Gmail *"
+                            : "Registered Gmail address *"
+                        }
+                        value={forgotIdentifier}
+                        onChange={(e) => setForgotIdentifier(e.target.value)}
+                        className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    {forgotNotice && (
+                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        {forgotNotice}
+                      </p>
+                    )}
+
+                    {loginError && (
+                      <p className="text-xs font-medium text-rose-500">
+                        {loginError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={authSubmitting}
+                      className={`w-full h-10 rounded-lg font-bold text-xs sm:text-sm disabled:opacity-50 transition cursor-pointer ${t.silverCta}`}
+                    >
+                      {authSubmitting
+                        ? lang === "bn"
+                          ? "কোড পাঠানো হচ্ছে..."
+                          : "Sending Code..."
+                        : lang === "bn"
+                        ? "রিসেট কোড পাঠান"
+                        : "Send Reset Code"}
+                    </button>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={handleConfirmOtpPasswordReset}
+                    className="space-y-2.5"
+                  >
+                    {forgotNotice && (
+                      <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        {forgotNotice}
+                      </p>
+                    )}
+
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        placeholder={
+                          lang === "bn"
+                            ? "৬ ডিজিটের কোড *"
+                            : "6-digit verification code *"
+                        }
+                        value={forgotOtpCode}
+                        onChange={(e) =>
+                          setForgotOtpCode(e.target.value.replace(/\D/g, ""))
+                        }
+                        className={`w-full bg-transparent text-xs sm:text-sm font-mono outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        placeholder={
+                          lang === "bn"
+                            ? "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) *"
+                            : "New password (min 6 chars) *"
+                        }
+                        value={resetDirectPassword}
+                        onChange={(e) => setResetDirectPassword(e.target.value)}
+                        className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        placeholder={
+                          lang === "bn"
+                            ? "নতুন পাসওয়ার্ড নিশ্চিত করুন *"
+                            : "Confirm new password *"
+                        }
+                        value={resetDirectConfirm}
+                        onChange={(e) => setResetDirectConfirm(e.target.value)}
+                        className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    {loginError && (
+                      <p className="text-xs font-medium text-rose-500">
+                        {loginError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={resettingPassword}
+                      className={`w-full h-10 rounded-lg font-bold text-xs sm:text-sm disabled:opacity-50 transition cursor-pointer ${t.silverCta}`}
+                    >
+                      {resettingPassword
+                        ? lang === "bn"
+                          ? "রিসেট হচ্ছে..."
+                          : "Resetting..."
+                        : lang === "bn"
+                        ? "পাসওয়ার্ড রিসেট করুন"
+                        : "Reset Password"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotStep("email");
+                        setForgotOtpCode("");
+                        setLoginError("");
+                      }}
+                      className={`w-full text-center text-xs underline cursor-pointer ${t.mutedText}`}
+                    >
+                      {lang === "bn"
+                        ? "← ইমেইল পরিবর্তন করুন বা আবার কোড পাঠান"
+                        : "← Change email or resend code"}
+                    </button>
+                  </form>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode("login");
+                    setForgotStep("email");
+                    setForgotOtpCode("");
+                    setLoginError("");
+                  }}
+                  className={`w-full text-center text-xs underline underline-offset-4 cursor-pointer ${t.bodyText}`}
+                >
+                  {lang === "bn" ? "← লগইনে ফিরুন" : "← Back to Login"}
+                </button>
+              </div>
+            )}
+
+            {authMode === "login" && (
+              <form onSubmit={handleStandardLogin} className="space-y-3">
+                <div
+                  className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                >
+                  <Mail className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`} />
+                  <input
+                    type="email"
+                    required
+                    placeholder={lang === "bn" ? "ইমেইল ঠিকানা" : "Email Address"}
+                    value={loginIdentifier}
+                    onChange={(e) => setLoginIdentifier(e.target.value)}
+                    className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                  />
+                </div>
+
+                <div
+                  className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                >
+                  <KeyRound
+                    className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`}
+                  />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    placeholder={lang === "bn" ? "পাসওয়ার্ড" : "Password"}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    className={`w-full bg-transparent text-xs sm:text-sm outline-none pr-2 ${t.titleText}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    aria-label="Toggle password visibility"
+                    className={`cursor-pointer shrink-0 ${t.mutedText}`}
+                  >
+                    {showPassword ? (
+                      <Eye className="w-4 h-4" />
+                    ) : (
+                      <EyeOff className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <label
+                    className={`inline-flex items-center gap-2 cursor-pointer select-none ${t.bodyText}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded cursor-pointer"
+                    />
+                    <span>{lang === "bn" ? "মনে রাখুন" : "Remember me"}</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("forgot");
+                      setForgotStep("email");
+                      setForgotOtpCode("");
+                      setForgotIdentifier(loginIdentifier);
+                      setForgotNotice("");
+                      setLoginError("");
+                    }}
+                    className={`font-semibold hover:underline cursor-pointer ${t.titleText}`}
+                  >
+                    {lang === "bn" ? "পাসওয়ার্ড ভুলে গেছেন?" : "Forgot password?"}
+                  </button>
+                </div>
+
+                {loginError && (
+                  <p className="text-xs font-medium text-rose-500">
+                    {loginError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={authSubmitting}
+                  className={`w-full h-10 rounded-lg disabled:opacity-50 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition cursor-pointer ${t.silverCta}`}
+                >
+                  <span>
+                    {authSubmitting
+                      ? lang === "bn"
+                        ? "লগইন হচ্ছে..."
+                        : "Signing in..."
+                      : lang === "bn"
+                      ? "লগইন"
+                      : "Sign In"}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-center gap-3 py-0.5">
+                  <span
+                    className={`h-[1px] flex-1 ${
+                      isLight ? "bg-zinc-200" : "bg-zinc-800"
+                    }`}
+                  />
+                  <span className={`text-[11px] ${t.mutedText}`}>
+                    {lang === "bn" ? "অথবা" : "or"}
+                  </span>
+                  <span
+                    className={`h-[1px] flex-1 ${
+                      isLight ? "bg-zinc-200" : "bg-zinc-800"
+                    }`}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleGoogleAuth(false)}
+                  className={`w-full h-10 px-4 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${t.googleBtn}`}
+                >
+                  <GoogleBrandIcon />
+                  <span>
+                    {lang === "bn"
+                      ? "Google দিয়ে লগইন করুন"
+                      : "Continue with Google"}
+                  </span>
+                </button>
+
+                <p className={`text-center text-xs pt-0.5 ${t.mutedText}`}>
+                  {lang === "bn" ? "অ্যাকাউন্ট নেই? " : "New here? "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("register");
+                      setRegStep("details");
+                      setRegOtpCode("");
+                      setLoginError("");
+                    }}
+                    className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
+                  >
+                    {lang === "bn" ? "অ্যাকাউন্ট খুলুন" : "Create account"}
+                  </button>
+                </p>
+              </form>
+            )}
+
+            {authMode === "register" && (
+              <div className="space-y-3">
+                {regStep === "details" && (
+                  <form onSubmit={handleSendSignupOtp} className="space-y-2.5">
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <User
+                        className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`}
+                      />
+                      <input
+                        type="text"
+                        required
+                        placeholder={lang === "bn" ? "পুরো নাম" : "Full Name"}
+                        value={regName}
+                        onChange={(e) => setRegName(e.target.value)}
+                        className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <Mail
+                        className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`}
+                      />
+                      <input
+                        type="email"
+                        required
+                        placeholder={
+                          lang === "bn"
+                            ? "Gmail ঠিকানা (example@gmail.com)"
+                            : "Gmail Address (example@gmail.com)"
+                        }
+                        value={regEmail}
+                        onChange={(e) => setRegEmail(e.target.value)}
+                        className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    {loginError && (
+                      <p className="text-xs font-medium text-rose-500">
+                        {loginError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={otpSending}
+                      className={`w-full h-10 rounded-lg disabled:opacity-50 font-bold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
+                    >
+                      {otpSending
+                        ? lang === "bn"
+                          ? "কোড পাঠানো হচ্ছে..."
+                          : "Sending Code..."
+                        : lang === "bn"
+                        ? "ভেরিফিকেশন কোড পাঠান"
+                        : "Send Verification Code"}
+                    </button>
+                  </form>
+                )}
+
+                {regStep === "otp" && (
+                  <form onSubmit={handleVerifySignupOtp} className="space-y-2.5">
+                    <div
+                      className={`p-2.5 rounded-lg text-xs ${t.surfaceAlt}`}
+                    >
+                      <p className={`font-medium ${t.titleText}`}>
+                        {lang === "bn" ? "কোড পাঠানো হয়েছে:" : "Code sent to:"}
+                      </p>
+                      <p className={t.mutedText}>{regEmail}</p>
+                    </div>
+
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <KeyRound
+                        className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`}
+                      />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        maxLength={6}
+                        placeholder={
+                          lang === "bn"
+                            ? "৬ সংখ্যার OTP কোড"
+                            : "6-digit OTP code"
+                        }
+                        value={regOtpCode}
+                        onChange={(e) =>
+                          setRegOtpCode(e.target.value.replace(/\D/g, ""))
+                        }
+                        className={`w-full bg-transparent text-sm font-mono tracking-[0.2em] outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    {loginError && (
+                      <p className="text-xs font-medium text-rose-500">
+                        {loginError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={otpVerifying}
+                      className={`w-full h-10 rounded-lg disabled:opacity-50 font-bold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
+                    >
+                      {otpVerifying
+                        ? lang === "bn"
+                          ? "যাচাই হচ্ছে..."
+                          : "Verifying..."
+                        : lang === "bn"
+                        ? "কোড যাচাই করুন"
+                        : "Verify Code"}
+                    </button>
+
+                    <div className="flex items-center justify-between text-xs pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRegStep("details");
+                          setRegOtpCode("");
+                          setLoginError("");
+                        }}
+                        className={`underline cursor-pointer ${t.mutedText}`}
+                      >
+                        {lang === "bn" ? "← Gmail বদলান" : "← Change Gmail"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={otpSending}
+                        onClick={(e) => void handleSendSignupOtp(e)}
+                        className={`font-semibold underline cursor-pointer ${t.titleText}`}
+                      >
+                        {otpSending
+                          ? lang === "bn"
+                            ? "পাঠানো হচ্ছে..."
+                            : "Resending..."
+                          : lang === "bn"
+                          ? "আবার কোড পাঠান"
+                          : "Resend Code"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {regStep === "password" && (
+                  <form onSubmit={handleRegisterSubmit} className="space-y-2.5">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>
+                        {lang === "bn"
+                          ? `${regEmail} ভেরিফাইড। পাসওয়ার্ড দিন।`
+                          : `${regEmail} verified. Create password.`}
+                      </span>
+                    </div>
+
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <Lock
+                        className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`}
+                      />
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        placeholder={
+                          lang === "bn"
+                            ? "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+                            : "Password (min 6 chars)"
+                        }
+                        value={regPassword}
+                        onChange={(e) => setRegPassword(e.target.value)}
+                        className={`w-full bg-transparent text-xs sm:text-sm outline-none pr-2 ${t.titleText}`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((s) => !s)}
+                        aria-label="Toggle password visibility"
+                        className={`cursor-pointer shrink-0 ${t.mutedText}`}
+                      >
+                        {showPassword ? (
+                          <Eye className="w-4 h-4" />
+                        ) : (
+                          <EyeOff className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div
+                      className={`flex items-center rounded-lg px-3 h-10 ${t.authField}`}
+                    >
+                      <KeyRound
+                        className={`w-4 h-4 mr-2.5 shrink-0 ${t.mutedText}`}
+                      />
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        placeholder={
+                          lang === "bn"
+                            ? "পাসওয়ার্ড নিশ্চিত করুন"
+                            : "Confirm Password"
+                        }
+                        value={regConfirmPassword}
+                        onChange={(e) => setRegConfirmPassword(e.target.value)}
+                        className={`w-full bg-transparent text-xs sm:text-sm outline-none ${t.titleText}`}
+                      />
+                    </div>
+
+                    <label
+                      className={`inline-flex items-center gap-2 text-xs cursor-pointer ${t.bodyText}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={agreeTerms}
+                        onChange={(e) => setAgreeTerms(e.target.checked)}
+                        className="rounded cursor-pointer"
+                      />
+                      <span>
+                        {lang === "bn"
+                          ? "Terms & Conditions-এ সম্মত"
+                          : "I agree to Terms & Conditions"}
+                      </span>
+                    </label>
+
+                    {loginError && (
+                      <p className="text-xs font-medium text-rose-500">
+                        {loginError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={authSubmitting}
+                      className={`w-full h-10 rounded-lg disabled:opacity-50 font-bold text-xs sm:text-sm transition cursor-pointer ${t.silverCta}`}
+                    >
+                      {authSubmitting
+                        ? lang === "bn"
+                          ? "তৈরি হচ্ছে..."
+                          : "Creating..."
+                        : lang === "bn"
+                        ? "সাইন আপ সম্পন্ন করুন"
+                        : "Complete Sign Up"}
+                    </button>
+                  </form>
+                )}
+
+                <p className={`text-center text-xs pt-0.5 ${t.mutedText}`}>
+                  {lang === "bn"
+                    ? "ইতোমধ্যে অ্যাকাউন্ট আছে? "
+                    : "Already have an account? "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("login");
+                      setRegStep("details");
+                      setRegOtpCode("");
+                      setLoginError("");
+                    }}
+                    className={`font-bold underline underline-offset-4 cursor-pointer ${t.titleText}`}
+                  >
+                    {lang === "bn" ? "লগইন" : "Sign In"}
+                  </button>
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    )}
+  </div>
+)}
 
 {/* Quick View Modal + Related Products */}
       {isMounted && quickViewProduct && (

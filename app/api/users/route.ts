@@ -5,7 +5,11 @@ import { connectDB } from "@/app/lib/mongodb";
 interface IUser {
   name: string;
   email: string;
+  phone?: string;
   provider: string;
+  password?: string;
+  passwordHash?: string;
+  hasPassword?: boolean;
   district?: string;
   address?: string;
   verified?: boolean;
@@ -25,7 +29,11 @@ const UserSchema = new Schema<IUser>(
       lowercase: true,
       trim: true,
     },
+    phone: { type: String, trim: true },
     provider: { type: String, default: "email", trim: true },
+    password: { type: String, select: false },
+    passwordHash: { type: String, select: false },
+    hasPassword: { type: Boolean, default: false },
     district: { type: String, trim: true },
     address: { type: String, trim: true },
     verified: { type: Boolean, default: true },
@@ -53,8 +61,14 @@ export async function GET() {
     });
   } catch (error) {
     console.error("GET /api/users error:", error);
+    const detail =
+      error instanceof Error ? error.message : String(error || "Unknown error");
     return NextResponse.json(
-      { success: false, message: "ইউজার লিস্ট লোড করতে সমস্যা হয়েছে" },
+      {
+        success: false,
+        message: "ইউজার লিস্ট লোড করতে সমস্যা হয়েছে",
+        detail,
+      },
       { status: 500 }
     );
   }
@@ -76,6 +90,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const db = mongoose.connection.db;
+    if (!db) {
+      return NextResponse.json(
+        { success: false, message: "Database connection unavailable" },
+        { status: 500 }
+      );
+    }
+
     const now = new Date();
     const activeTime = body?.lastActiveAt ? new Date(body.lastActiveAt) : now;
     const validActiveTime = Number.isNaN(activeTime.getTime())
@@ -83,53 +105,78 @@ export async function POST(req: NextRequest) {
       : activeTime;
 
     const touchOnly = Boolean(body?.touchOnly);
+    const fallbackName =
+      String(body?.name || "").trim() || email.split("@")[0] || "Customer";
 
     const updateFields: Record<string, unknown> = {
       lastActiveAt: validActiveTime,
+      updatedAt: now,
+    };
+
+    const setOnInsertFields: Record<string, unknown> = {
+      email,
+      createdAt: now,
     };
 
     if (!touchOnly) {
-      const name =
-        String(body?.name || "").trim() || email.split("@")[0] || "Customer";
       const provider = String(body?.provider || "email").trim();
-      const district = body?.district ? String(body.district).trim() : undefined;
-      const address = body?.address ? String(body.address).trim() : undefined;
+      const phone =
+        typeof body?.phone === "string" ? body.phone.trim() : undefined;
+      const district =
+        typeof body?.district === "string" ? body.district.trim() : undefined;
+      const address =
+        typeof body?.address === "string" ? body.address.trim() : undefined;
       const verified =
         typeof body?.verified === "boolean" ? body.verified : true;
 
-      updateFields.name = name;
+      updateFields.name = fallbackName;
       updateFields.provider = provider;
       updateFields.verified = verified;
       updateFields.lastLoginAt = now;
 
+      if (phone !== undefined) updateFields.phone = phone;
       if (district !== undefined) updateFields.district = district;
       if (address !== undefined) updateFields.address = address;
+    } else {
+      setOnInsertFields.name = fallbackName;
+      setOnInsertFields.lastLoginAt = now;
     }
 
-    const fallbackName =
-      String(body?.name || "").trim() || email.split("@")[0] || "Customer";
-
-    const user = await User.findOneAndUpdate(
+    const res = await db.collection("users").findOneAndUpdate(
       { email },
       {
         $set: updateFields,
-        $setOnInsert: {
-          email,
-          name: fallbackName,
-          lastLoginAt: now,
-        },
+        $setOnInsert: setOnInsertFields,
       },
-      { upsert: true, new: true }
-    ).lean();
+      { upsert: true, returnDocument: "after" }
+    );
+
+    const doc =
+      res && typeof res === "object" && "value" in res
+        ? (res.value as Record<string, unknown> | null)
+        : (res as Record<string, unknown> | null);
+
+    const savedUser = doc
+      ? {
+          ...doc,
+          _id: doc._id ? String(doc._id) : undefined,
+        }
+      : null;
 
     return NextResponse.json({
       success: true,
-      user,
+      user: savedUser,
     });
   } catch (error) {
     console.error("POST /api/users error:", error);
+    const detail =
+      error instanceof Error ? error.message : String(error || "Unknown error");
     return NextResponse.json(
-      { success: false, message: "ইউজার তথ্য সেভ করতে সমস্যা হয়েছে" },
+      {
+        success: false,
+        message: "ইউজার তথ্য সেভ করতে সমস্যা হয়েছে",
+        detail,
+      },
       { status: 500 }
     );
   }
@@ -167,8 +214,14 @@ export async function DELETE(req: NextRequest) {
     });
   } catch (error) {
     console.error("DELETE /api/users error:", error);
+    const detail =
+      error instanceof Error ? error.message : String(error || "Unknown error");
     return NextResponse.json(
-      { success: false, message: "ইউজার ডিলিট করতে সমস্যা হয়েছে" },
+      {
+        success: false,
+        message: "ইউজার ডিলিট করতে সমস্যা হয়েছে",
+        detail,
+      },
       { status: 500 }
     );
   }

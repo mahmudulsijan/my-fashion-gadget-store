@@ -1,19 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
-import { connectDB } from "@/app/lib/mongodb";
+import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
-
-function hashPassword(password: string) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${derived}`;
-}
+import { connectDB } from "@/app/lib/mongodb";
+import User from "@/app/models/User";
 
 export async function POST(req: NextRequest) {
   try {
     await connectDB();
     const body = await req.json();
-    const email = String(body?.email || "").trim().toLowerCase();
+    const email = String(body?.email || "")
+      .trim()
+      .toLowerCase();
     const newPassword = String(body?.newPassword || "");
 
     if (!email || newPassword.length < 6) {
@@ -34,22 +31,28 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const usersCollection = db.collection("users");
-    const passwordHash = hashPassword(newPassword);
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    const now = new Date();
 
-    const result = await usersCollection.updateOne(
+    const updatePayload = {
+      password: hashedPassword,
+      passwordHash: hashedPassword,
+      hasPassword: true,
+      passwordUpdatedAt: now.toISOString(),
+      updatedAt: now,
+    };
+
+    const rawResult = await db
+      .collection("users")
+      .updateOne({ email }, { $set: updatePayload }, { upsert: false });
+
+    await User.findOneAndUpdate(
       { email },
-      {
-        $set: {
-          passwordHash,
-          hasPassword: true,
-          passwordUpdatedAt: new Date().toISOString(),
-        },
-      },
+      { $set: updatePayload },
       { upsert: false }
     );
 
-    if (result.matchedCount === 0) {
+    if (rawResult.matchedCount === 0) {
       return NextResponse.json(
         { success: false, message: "User account not found" },
         { status: 404 }
@@ -63,8 +66,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error("POST /api/auth/set-password error:", err);
+    const detail =
+      err instanceof Error ? err.message : String(err || "Unknown error");
     return NextResponse.json(
-      { success: false, message: "Failed to save password" },
+      { success: false, message: "Failed to save password", detail },
       { status: 500 }
     );
   }
