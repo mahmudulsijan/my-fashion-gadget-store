@@ -3717,7 +3717,7 @@ const selectedWalletInfo =
         </div>
       )}
 
-   <MarketplaceTopShell
+  <MarketplaceTopShell
         brandName={BRAND_NAME}
         lang={lang}
         onToggleLang={toggleLanguage}
@@ -3745,33 +3745,51 @@ const selectedWalletInfo =
         heroSlides={[
           {
             id: "slide-1",
-            badgeEn: BRAND_TAGLINE,
-            badgeBn: BRAND_TAGLINE,
-            titleEn: "Curated Fashion & Everyday Tech",
-            titleBn: "আধুনিক ফ্যাশন ও দৈনন্দিন গ্যাজেট",
-            subtitleEn:
-              "Fast doorstep delivery across Bangladesh with COD, bKash, Nagad & Rocket.",
-            subtitleBn:
-              "পার্সেল হাতে পেয়ে চেক করে মূল্য পরিশোধ করার সুবিধাসহ দ্রুত হোম ডেলিভারি।",
-            ctaEn: "Shop Collection",
-            ctaBn: "কালেকশন দেখুন",
+            badgeEn: "",
+            badgeBn: "",
+            titleEn: "Everyday Fashion & Tech",
+            titleBn: "দৈনন্দিন ফ্যাশন ও প্রযুক্তি",
+            ctaEn: "Shop Now",
+            ctaBn: "এখনই দেখুন",
             image: HERO_BANNER_SRC,
             targetCategory: "all",
           },
         ]}
-        cartCount={totalCartCount}
-        wishlistCount={wishlist.length}
-        isAuthenticated={isAuthenticatedCustomer}
-        customerName={customerUser?.name}
-        onOpenCart={() => {
-          hydrateCartFromStorage(false);
-          setActiveBottomTab("cart");
-          setIsCartOpen(true);
+        onShopNowClick={(targetCat) => {
+          if (targetCat && targetCat !== "all") {
+            setSelectedSubCategory(targetCat);
+            setSelectedCategory(normalizeCategory(targetCat));
+          } else {
+            setSelectedCategory("all");
+            setSelectedSubCategory("all");
+            setFlashSaleOnly(false);
+            setShowWishlistOnly(false);
+          }
+          jumpToCatalog({ scrollToId: "catalog-section" });
         }}
-        onOpenWishlist={() =>
-          jumpToCatalog({ wishlistOnly: true, scrollToId: "catalog-section" })
-        }
         onOpenAccount={openAccountModal}
+        searchSuggestions={filteredProducts.slice(0, 6).map((item) => ({
+          id: item.id,
+          name: item.name,
+          price: item.price,
+          image: item.image,
+          categoryLabel: catLabelText(item.subCategory),
+        }))}
+        onSelectSuggestion={(productId) => {
+          rememberCurrentScroll();
+          window.location.href = `/products/${productId}`;
+        }}
+        onSearchSubmit={() => {
+          const params = new URLSearchParams();
+          if (searchQuery.trim()) {
+            params.set("q", searchQuery.trim());
+          }
+          if (selectedSubCategory !== "all") {
+            params.set("category", selectedSubCategory);
+          }
+          const qs = params.toString();
+          window.location.href = qs ? `/search?${qs}` : "/search";
+        }}
       />
 {/* Compact Quick Filter Strip */}
       <section className="max-w-7xl mx-auto px-3 sm:px-6 pb-6">

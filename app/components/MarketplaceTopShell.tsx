@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Search,
   ShoppingBag,
@@ -14,7 +14,6 @@ import {
   Truck,
   Sun,
   Moon,
-  Sparkles,
 } from "lucide-react";
 
 export interface CategoryItem {
@@ -26,16 +25,24 @@ export interface CategoryItem {
 
 export interface HeroSlideItem {
   id: string;
-  badgeEn: string;
-  badgeBn: string;
+  badgeEn?: string;
+  badgeBn?: string;
   titleEn: string;
   titleBn: string;
-  subtitleEn: string;
-  subtitleBn: string;
+  subtitleEn?: string;
+  subtitleBn?: string;
   ctaEn: string;
   ctaBn: string;
   image: string;
   targetCategory?: string;
+}
+
+export interface SearchSuggestionItem {
+  id: string;
+  name: string;
+  price: number;
+  image: string;
+  categoryLabel: string;
 }
 
 interface MarketplaceTopShellProps {
@@ -51,14 +58,18 @@ interface MarketplaceTopShellProps {
   onSelectCategory: (catId: string) => void;
   categories: CategoryItem[];
   heroSlides: HeroSlideItem[];
-  cartCount: number;
+  cartCount?: number;
   wishlistCount?: number;
-  isAuthenticated: boolean;
+  isAuthenticated?: boolean;
   customerName?: string;
-  onOpenCart: () => void;
+  onOpenCart?: () => void;
   onOpenWishlist?: () => void;
-  onOpenAccount: () => void;
+  onOpenAccount?: () => void;
   onOpenOrderTracking?: () => void;
+  searchSuggestions?: SearchSuggestionItem[];
+  onSearchSubmit?: () => void;
+  onSelectSuggestion?: (productId: string) => void;
+  onShopNowClick?: (targetCategory?: string) => void;
 }
 
 export default function MarketplaceTopShell({
@@ -74,19 +85,67 @@ export default function MarketplaceTopShell({
   onSelectCategory,
   categories,
   heroSlides,
-  cartCount,
+  cartCount = 0,
   wishlistCount = 0,
-  isAuthenticated,
-  customerName,
-  onOpenCart,
+  isAuthenticated = false,
+  customerName = "",
+  onOpenCart = () => {},
   onOpenWishlist,
-  onOpenAccount,
+  onOpenAccount = () => {},
   onOpenOrderTracking,
+  searchSuggestions = [],
+  onSearchSubmit,
+  onSelectSuggestion,
+  onShopNowClick,
 }: MarketplaceTopShellProps) {
+  const [mounted, setMounted] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
 
   const currentSlide = heroSlides[activeSlide] || heroSlides[0];
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setSearchDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const triggerFullSearch = () => {
+    setSearchDropdownOpen(false);
+    if (onSearchSubmit) {
+      onSearchSubmit();
+    }
+  };
+
+  const handleShopNow = (targetCategory?: string) => {
+    if (onShopNowClick) {
+      onShopNowClick(targetCategory);
+      return;
+    }
+
+    if (targetCategory && targetCategory !== "all") {
+      onSelectCategory(targetCategory);
+    }
+
+    const catalogEl = document.getElementById("catalog-section");
+    if (catalogEl) {
+      catalogEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const nextSlide = () => {
     setActiveSlide((prev) => (prev + 1) % heroSlides.length);
@@ -197,9 +256,16 @@ export default function MarketplaceTopShell({
             </button>
           </div>
 
-          {/* Center: Marketplace Search Bar */}
-          <div className="flex-1 min-w-0 max-w-2xl">
-            <div
+          {/* Center: Marketplace Search Bar with Live Dropdown */}
+          <div
+            ref={searchContainerRef}
+            className="relative flex-1 min-w-0 max-w-2xl"
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                triggerFullSearch();
+              }}
               className={`flex items-center rounded-lg border overflow-hidden transition min-w-0 ${
                 isLight
                   ? "bg-zinc-50 border-zinc-300 focus-within:border-zinc-900"
@@ -229,7 +295,16 @@ export default function MarketplaceTopShell({
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
+                onFocus={() => {
+                  if (searchQuery.trim().length > 0) {
+                    setSearchDropdownOpen(true);
+                  }
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onSearchChange(val);
+                  setSearchDropdownOpen(val.trim().length > 0);
+                }}
                 placeholder={
                   lang === "bn" ? "পণ্য খুঁজুন..." : "Search products..."
                 }
@@ -239,7 +314,10 @@ export default function MarketplaceTopShell({
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => onSearchChange("")}
+                  onClick={() => {
+                    onSearchChange("");
+                    setSearchDropdownOpen(false);
+                  }}
                   aria-label="Clear search"
                   className="px-1.5 sm:px-2 text-zinc-400 hover:text-zinc-600 cursor-pointer shrink-0"
                 >
@@ -248,7 +326,7 @@ export default function MarketplaceTopShell({
               )}
 
               <button
-                type="button"
+                type="submit"
                 aria-label="Search"
                 className={`px-2.5 sm:px-4 py-2 sm:py-2.5 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
                   isLight
@@ -261,7 +339,93 @@ export default function MarketplaceTopShell({
                   {lang === "bn" ? "খুঁজুন" : "Search"}
                 </span>
               </button>
-            </div>
+            </form>
+
+            {/* Live Search Suggestions Dropdown */}
+            {searchDropdownOpen && searchQuery.trim().length > 0 && (
+              <div
+                className={`fixed sm:absolute left-2.5 right-2.5 sm:left-0 sm:right-0 mt-1.5 rounded-xl border shadow-2xl z-50 overflow-hidden ${
+                  isLight
+                    ? "bg-white border-zinc-200 text-zinc-900"
+                    : "bg-[#121216] border-zinc-800 text-zinc-100"
+                }`}
+              >
+                <div className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between opacity-75">
+                  <span>
+                    {lang === "bn" ? "ম্যাচিং পণ্য" : "Matching Products"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchDropdownOpen(false)}
+                    className="text-[11px] font-semibold underline cursor-pointer"
+                  >
+                    {lang === "bn" ? "বন্ধ করুন" : "Close"}
+                  </button>
+                </div>
+
+                {searchSuggestions.length > 0 ? (
+                  <div className="max-h-72 overflow-y-auto divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {searchSuggestions.slice(0, 6).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSearchDropdownOpen(false);
+                          if (onSelectSuggestion) {
+                            onSelectSuggestion(item.id);
+                          }
+                        }}
+                        className={`w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer ${
+                          isLight ? "hover:bg-zinc-100" : "hover:bg-zinc-900"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={item.image}
+                            alt={item.name}
+                            className="w-10 h-10 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs sm:text-sm font-semibold truncate">
+                              {item.name}
+                            </p>
+                            <p className="text-[11px] opacity-65 truncate">
+                              {item.categoryLabel}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-xs sm:text-sm font-bold shrink-0">
+                          ৳{item.price}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-4 py-5 text-center text-xs opacity-70">
+                    {lang === "bn"
+                      ? "কোনো প্রোডাক্ট মেলেনি।"
+                      : "No matching products found."}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={triggerFullSearch}
+                  className={`w-full px-3.5 py-2.5 text-xs font-bold border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between transition cursor-pointer ${
+                    isLight
+                      ? "bg-zinc-50 hover:bg-zinc-100 text-zinc-900"
+                      : "bg-zinc-900/70 hover:bg-zinc-900 text-white"
+                  }`}
+                >
+                  <span className="truncate">
+                    {lang === "bn"
+                      ? `"${searchQuery.trim()}"-এর সব ফলাফল দেখুন`
+                      : `See all results for "${searchQuery.trim()}"`}
+                  </span>
+                  <span className="shrink-0 ml-2">→</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Right: Wishlist, Cart, Account */}
@@ -278,7 +442,7 @@ export default function MarketplaceTopShell({
                 }`}
               >
                 <Heart className="w-4 h-4" />
-                {wishlistCount > 0 && (
+                {mounted && wishlistCount > 0 && (
                   <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
                     {wishlistCount}
                   </span>
@@ -307,7 +471,7 @@ export default function MarketplaceTopShell({
                     : "bg-zinc-100 text-zinc-900"
                 }`}
               >
-                {cartCount}
+                {mounted ? cartCount : 0}
               </span>
             </button>
 
@@ -323,7 +487,7 @@ export default function MarketplaceTopShell({
             >
               <User className="w-4 h-4" />
               <span className="hidden md:inline text-xs font-semibold max-w-[90px] truncate">
-                {isAuthenticated
+                {mounted && isAuthenticated
                   ? customerName || (lang === "bn" ? "অ্যাকাউন্ট" : "Account")
                   : lang === "bn"
                   ? "লগইন"
@@ -334,11 +498,11 @@ export default function MarketplaceTopShell({
         </div>
       </header>
 
-      {/* 3. Full-Width Main Hero Slider */}
+      {/* 3. Minimal Hero Banner */}
       <section className="max-w-7xl mx-auto px-3 sm:px-6 pt-3 sm:pt-4">
         {currentSlide && (
           <div
-            className={`relative rounded-xl border overflow-hidden min-h-[240px] sm:min-h-[340px] lg:min-h-[390px] flex items-center ${
+            className={`relative rounded-xl border overflow-hidden min-h-[240px] sm:min-h-[320px] lg:min-h-[370px] flex items-end ${
               isLight
                 ? "bg-zinc-900 border-zinc-200 text-white"
                 : "bg-zinc-900 border-zinc-800 text-white"
@@ -347,37 +511,20 @@ export default function MarketplaceTopShell({
             <img
               src={currentSlide.image}
               alt={lang === "bn" ? currentSlide.titleBn : currentSlide.titleEn}
-              className="absolute inset-0 w-full h-full object-cover opacity-55"
+              className="absolute inset-0 w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/85 via-black/55 to-transparent" />
+            <div className="absolute inset-x-0 bottom-0 h-32 sm:h-36 bg-gradient-to-t from-black/75 via-black/35 to-transparent" />
 
-            <div className="relative z-10 p-4 sm:p-10 lg:p-12 pr-11 sm:pr-12 max-w-2xl space-y-2.5 sm:space-y-3 min-w-0">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/15 backdrop-blur-xs text-[10px] sm:text-[11px] font-semibold tracking-wide uppercase max-w-full truncate">
-                <Sparkles className="w-3 h-3 shrink-0" />
-                <span className="truncate">
-                  {lang === "bn" ? currentSlide.badgeBn : currentSlide.badgeEn}
-                </span>
-              </span>
-
-              <h1 className="text-xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight break-words">
+            <div className="relative z-10 p-4 sm:p-7 lg:p-8 pb-6 sm:pb-8 max-w-xl space-y-2.5 min-w-0">
+              <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold tracking-tight leading-snug break-words">
                 {lang === "bn" ? currentSlide.titleBn : currentSlide.titleEn}
               </h1>
 
-              <p className="text-xs sm:text-sm lg:text-base text-zinc-200 leading-relaxed max-w-xl break-words">
-                {lang === "bn"
-                  ? currentSlide.subtitleBn
-                  : currentSlide.subtitleEn}
-              </p>
-
-              <div className="pt-1">
+              <div>
                 <button
                   type="button"
-                  onClick={() => {
-                    if (currentSlide.targetCategory) {
-                      onSelectCategory(currentSlide.targetCategory);
-                    }
-                  }}
-                  className="px-4 sm:px-5 py-2 sm:py-2.5 rounded-lg bg-white text-zinc-900 hover:bg-zinc-100 text-xs sm:text-sm font-bold transition cursor-pointer"
+                  onClick={() => handleShopNow(currentSlide.targetCategory)}
+                  className="px-4 py-2 rounded-lg bg-white text-zinc-900 hover:bg-zinc-100 text-xs sm:text-sm font-semibold transition cursor-pointer"
                 >
                   {lang === "bn" ? currentSlide.ctaBn : currentSlide.ctaEn}
                 </button>
@@ -404,7 +551,7 @@ export default function MarketplaceTopShell({
                   <ChevronRight className="w-4 h-4" />
                 </button>
 
-                <div className="absolute bottom-3 left-4 sm:left-10 z-10 flex items-center gap-1.5">
+                <div className="absolute bottom-3 left-4 sm:left-8 z-10 flex items-center gap-1.5">
                   {heroSlides.map((s, idx) => (
                     <button
                       key={s.id}

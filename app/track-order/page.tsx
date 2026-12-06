@@ -63,7 +63,6 @@ interface RecentLookupItem {
 }
 
 const BRAND_NAME = "MAVÉRON";
-const BRAND_TAGLINE = "ELEVATE YOUR EVERYDAY";
 const WHATSAPP_WA_LINK = "https://wa.me/8801533919648";
 const SUPPORT_EMAIL = "maveron.store@gmail.com";
 const RECENT_LOOKUPS_KEY = "maveron_recent_order_lookups";
@@ -106,17 +105,10 @@ function isValidEmail(raw: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw.trim());
 }
 
-function getInitialThemeMode(): ThemeMode {
-  if (typeof window === "undefined") return "light";
-  try {
-    const savedTheme = localStorage.getItem("maveron_theme_mode");
-    if (savedTheme === "night" || savedTheme === "light") {
-      return savedTheme;
-    }
-  } catch {
-    // ignore
-  }
-  return "light";
+function formatShortOrderId(rawId: string): string {
+  const clean = rawId.trim().replace(/^#/, "");
+  if (clean.length <= 10) return clean;
+  return `${clean.slice(0, 6)}...${clean.slice(-4)}`;
 }
 
 function getTrackingCode(order: TrackedOrder): string {
@@ -142,8 +134,9 @@ function resolveCourierTrackUrl(order: TrackedOrder): string | null {
 }
 
 export default function TrackOrderPage() {
+  const [mounted, setMounted] = useState(false);
   const [lang, setLang] = useState<Lang>("en");
-  const [themeMode, setThemeMode] = useState<ThemeMode>(getInitialThemeMode);
+  const [themeMode, setThemeMode] = useState<ThemeMode>("light");
   const [orderIdInput, setOrderIdInput] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
   const [orders, setOrders] = useState<TrackedOrder[]>([]);
@@ -155,7 +148,7 @@ export default function TrackOrderPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const autoLookupRanRef = useRef(false);
 
-  const isLight = themeMode === "light";
+  const isLight = !mounted || themeMode === "light";
 
   const t = {
     pageBg: isLight
@@ -168,23 +161,23 @@ export default function TrackOrderPage() {
       ? "bg-white/95 backdrop-blur-md border-b border-zinc-200"
       : "bg-[#09090B]/95 backdrop-blur-md border-b border-zinc-800",
     surface: isLight
-      ? "bg-white border border-zinc-200 shadow-2xs"
-      : "bg-[#121216] border border-zinc-800 shadow-sm",
+      ? "bg-white border border-zinc-200"
+      : "bg-[#121216] border border-zinc-800",
     surfaceAlt: isLight
-      ? "bg-zinc-100 border border-zinc-200"
+      ? "bg-zinc-50 border border-zinc-200"
       : "bg-zinc-900 border border-zinc-800",
     pillBtn: isLight
       ? "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border border-zinc-300"
       : "bg-zinc-900 hover:bg-zinc-800 text-zinc-100 border border-zinc-700",
     input: isLight
-      ? "bg-zinc-100 border border-zinc-300 text-[#111114] placeholder:text-zinc-500 focus:border-zinc-500"
+      ? "bg-zinc-50 border border-zinc-300 text-[#111114] placeholder:text-zinc-400 focus:border-zinc-900"
       : "bg-zinc-900 border border-zinc-700 text-white placeholder:text-zinc-500 focus:border-zinc-400",
     titleText: isLight ? "text-[#111114]" : "text-white",
     bodyText: isLight ? "text-zinc-700" : "text-zinc-300",
     mutedText: isLight ? "text-zinc-500" : "text-zinc-400",
     cta: isLight
-      ? "bg-gradient-to-b from-[#27272A] via-[#18181B] to-[#09090B] hover:opacity-95 text-white"
-      : "bg-gradient-to-b from-zinc-100 via-zinc-200 to-zinc-400 hover:brightness-105 text-zinc-950",
+      ? "bg-[#18181B] hover:bg-zinc-800 text-white"
+      : "bg-white hover:bg-zinc-200 text-zinc-950",
     chipActive: isLight
       ? "bg-[#18181B] text-white"
       : "bg-white text-zinc-950",
@@ -196,33 +189,40 @@ export default function TrackOrderPage() {
       : "bg-[#0E0E12] text-zinc-400 border-t border-zinc-800",
   };
 
-  const saveRecentLookup = useCallback((cleanOrderId: string, contactValue: string) => {
-    setRecentLookups((prev) => {
-      const next: RecentLookupItem[] = [
-        {
-          orderId: cleanOrderId,
-          phone: contactValue,
-          trackedAt: new Date().toISOString(),
-        },
-        ...prev.filter(
-          (item) =>
-            !(
-              item.orderId.toLowerCase() === cleanOrderId.toLowerCase() &&
-              item.phone.toLowerCase() === contactValue.toLowerCase()
-            )
-        ),
-      ].slice(0, 4);
-      try {
-        localStorage.setItem(RECENT_LOOKUPS_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
+  const saveRecentLookup = useCallback(
+    (cleanOrderId: string, contactValue: string) => {
+      setRecentLookups((prev) => {
+        const next: RecentLookupItem[] = [
+          {
+            orderId: cleanOrderId,
+            phone: contactValue,
+            trackedAt: new Date().toISOString(),
+          },
+          ...prev.filter(
+            (item) =>
+              !(
+                item.orderId.toLowerCase() === cleanOrderId.toLowerCase() &&
+                item.phone.toLowerCase() === contactValue.toLowerCase()
+              )
+          ),
+        ].slice(0, 4);
+        try {
+          localStorage.setItem(RECENT_LOOKUPS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    []
+  );
 
   const performLookup = useCallback(
-    async (rawOrderId: string, rawPhoneOrEmail: string, activeLang: Lang = lang) => {
+    async (
+      rawOrderId: string,
+      rawPhoneOrEmail: string,
+      activeLang: Lang = lang
+    ) => {
       const cleanOrderId = rawOrderId.trim().replace(/^#/, "");
       const trimmedContact = rawPhoneOrEmail.trim();
       const hasAt = trimmedContact.includes("@");
@@ -232,8 +232,8 @@ export default function TrackOrderPage() {
       if (!cleanOrderId || (!cleanPhone && !cleanEmail)) {
         setErrorMsg(
           activeLang === "bn"
-            ? "অর্ডার ট্র্যাক করতে Order ID এবং Phone Number বা Email দিন।"
-            : "Please enter both Order ID and Phone Number or Email to track your order."
+            ? "Order ID এবং Phone Number বা Email দুটোই দিন।"
+            : "Please enter both your Order ID and Phone Number or Email."
         );
         setSearched(true);
         setOrders([]);
@@ -244,8 +244,8 @@ export default function TrackOrderPage() {
         if (!isValidEmail(cleanEmail)) {
           setErrorMsg(
             activeLang === "bn"
-              ? "সঠিক Email অথবা ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX বা name@gmail.com)।"
-              : "Please enter a valid email address or 11-digit phone number (e.g. 017XXXXXXXX or name@gmail.com)."
+              ? "সঠিক Email বা ১১ সংখ্যার মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX বা name@gmail.com)।"
+              : "Enter a valid email address or 11-digit phone number (e.g. 017XXXXXXXX or name@gmail.com)."
           );
           setSearched(true);
           setOrders([]);
@@ -255,7 +255,7 @@ export default function TrackOrderPage() {
         setErrorMsg(
           activeLang === "bn"
             ? "সঠিক ১১ সংখ্যার মোবাইল নম্বর বা Email দিন (যেমন: 017XXXXXXXX বা name@gmail.com)।"
-            : "Please enter a valid 11-digit phone number or email address (e.g. 017XXXXXXXX or name@gmail.com)."
+            : "Enter a valid 11-digit phone number or email address (e.g. 017XXXXXXXX or name@gmail.com)."
         );
         setSearched(true);
         setOrders([]);
@@ -306,6 +306,7 @@ export default function TrackOrderPage() {
   );
 
   useEffect(() => {
+    setMounted(true);
     let initialLang: Lang = "en";
     try {
       const savedLang =
@@ -442,11 +443,11 @@ export default function TrackOrderPage() {
       suppressHydrationWarning
       className={`min-h-screen flex flex-col ${t.pageBg}`}
     >
-      {/* Top Announcement Bar */}
+      {/* Top Bar */}
       <div className={`text-xs py-2 px-4 text-center ${t.topBar}`}>
         {lang === "bn"
-          ? `${BRAND_NAME} (${BRAND_TAGLINE}) • নিরাপদ অর্ডার ও কুরিয়ার স্ট্যাটাস ট্র্যাকিং`
-          : `${BRAND_NAME} — ${BRAND_TAGLINE} • Verified Order & Courier Status Lookup`}
+          ? `${BRAND_NAME} • অর্ডার স্ট্যাটাস ও কুরিয়ার ট্র্যাকিং`
+          : `${BRAND_NAME} • Order & Courier Tracking`}
       </div>
 
       {/* Header */}
@@ -461,24 +462,17 @@ export default function TrackOrderPage() {
           </Link>
 
           <div className="flex items-center gap-2">
-            <div className="text-right leading-none mr-1">
-              <span
-                className={`font-black text-sm sm:text-lg tracking-wider block ${t.titleText}`}
-              >
-                {BRAND_NAME}
-              </span>
-              <span
-                className={`text-[9px] tracking-[0.18em] font-semibold hidden sm:block ${t.mutedText}`}
-              >
-                {BRAND_TAGLINE}
-              </span>
-            </div>
+            <span
+              className={`font-black text-sm sm:text-lg tracking-wider mr-1 ${t.titleText}`}
+            >
+              {BRAND_NAME}
+            </span>
 
             <button
               type="button"
               onClick={toggleThemeMode}
               aria-label="Toggle Light or Night Mode"
-              className={`h-9 px-3 rounded-full flex items-center gap-1.5 text-xs font-bold transition cursor-pointer ${t.pillBtn}`}
+              className={`h-9 px-3 rounded-lg flex items-center gap-1.5 text-xs font-bold transition cursor-pointer ${t.pillBtn}`}
             >
               {themeMode === "night" ? (
                 <Sun className="w-3.5 h-3.5" />
@@ -499,7 +493,7 @@ export default function TrackOrderPage() {
             <button
               type="button"
               onClick={toggleLanguage}
-              className={`h-9 px-3 rounded-full flex items-center gap-1 text-xs font-bold transition cursor-pointer ${t.pillBtn}`}
+              className={`h-9 px-3 rounded-lg flex items-center gap-1 text-xs font-bold transition cursor-pointer ${t.pillBtn}`}
             >
               <Globe className={`w-3.5 h-3.5 ${t.mutedText}`} />
               <span>{lang === "en" ? "বাংলা" : "EN"}</span>
@@ -509,29 +503,27 @@ export default function TrackOrderPage() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-4xl w-full mx-auto px-3 sm:px-4 py-8 sm:py-10 space-y-6">
-        <div className={`rounded-3xl p-5 sm:p-8 space-y-4 ${t.surface}`}>
+      <main className="flex-1 max-w-4xl w-full mx-auto px-3 sm:px-4 py-7 sm:py-9 space-y-5">
+        <div className={`rounded-2xl p-5 sm:p-7 space-y-4 ${t.surface}`}>
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5">
               <div
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                   isLight
                     ? "bg-[#18181B] text-white"
-                    : "bg-gradient-to-br from-zinc-200 to-zinc-400 text-zinc-950"
+                    : "bg-white text-zinc-950"
                 }`}
               >
                 <PackageSearch className="w-5 h-5" />
               </div>
               <div>
                 <h1 className={`text-xl sm:text-2xl font-bold ${t.titleText}`}>
-                  {lang === "bn"
-                    ? "আপনার অর্ডার ট্র্যাক করুন"
-                    : "Track Your Order"}
+                  {lang === "bn" ? "অর্ডার ট্র্যাক করুন" : "Track Your Order"}
                 </h1>
                 <p className={`text-xs sm:text-sm ${t.mutedText}`}>
                   {lang === "bn"
-                    ? "অর্ডার দেখতে Order ID এবং অর্ডারের সময় ব্যবহৃত Phone Number বা Email দিন।"
-                    : "Enter both your Order ID and Phone Number or Email. Results only appear when both match."}
+                    ? "আপনার Order ID এবং ফোন নম্বর বা ইমেইল দিন।"
+                    : "Enter your Order ID and phone number or email."}
                 </p>
               </div>
             </div>
@@ -540,7 +532,7 @@ export default function TrackOrderPage() {
               <button
                 type="button"
                 onClick={handleResetLookup}
-                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl cursor-pointer shrink-0 ${t.pillBtn}`}
+                className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg cursor-pointer shrink-0 ${t.pillBtn}`}
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">
@@ -558,7 +550,7 @@ export default function TrackOrderPage() {
                   htmlFor="track-order-id"
                   className={`block text-xs font-bold ${t.titleText}`}
                 >
-                  {lang === "bn" ? "অর্ডার আইডি (Order ID) *" : "Order ID *"}
+                  {lang === "bn" ? "Order ID *" : "Order ID *"}
                 </label>
                 <div className="relative">
                   <Hash
@@ -597,7 +589,7 @@ export default function TrackOrderPage() {
                   className={`block text-xs font-bold ${t.titleText}`}
                 >
                   {lang === "bn"
-                    ? "মোবাইল নম্বর বা ইমেইল (Phone Number or Email) *"
+                    ? "Phone Number বা Email *"
                     : "Phone Number or Email *"}
                 </label>
                 <div className="relative">
@@ -635,21 +627,21 @@ export default function TrackOrderPage() {
               <button
                 type="submit"
                 disabled={loading}
-                className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 disabled:opacity-50 text-sm font-extrabold px-6 py-3 rounded-xl transition cursor-pointer ${t.cta}`}
+                className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 disabled:opacity-50 text-sm font-bold px-6 py-3 rounded-xl transition cursor-pointer ${t.cta}`}
               >
                 <Search className="w-4 h-4" />
                 <span>
                   {loading
                     ? lang === "bn"
-                      ? "যাচাই ও খোঁজা হচ্ছে..."
-                      : "Verifying & Searching..."
+                      ? "খোঁজা হচ্ছে..."
+                      : "Searching..."
                     : lang === "bn"
                     ? "অর্ডার খুঁজুন"
                     : "Track Order"}
                 </span>
               </button>
 
-              {recentLookups.length > 0 && (
+              {mounted && recentLookups.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     className={`inline-flex items-center gap-1 text-[11px] font-semibold mr-1 ${t.mutedText}`}
@@ -668,7 +660,7 @@ export default function TrackOrderPage() {
                       }}
                       className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg cursor-pointer transition ${t.pillBtn}`}
                     >
-                      #{item.orderId}
+                      #{formatShortOrderId(item.orderId)}
                     </button>
                   ))}
                 </div>
@@ -703,7 +695,7 @@ export default function TrackOrderPage() {
                       key={tab.key}
                       type="button"
                       onClick={() => setStatusFilter(tab.key)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
                         statusFilter === tab.key ? t.chipActive : t.chipIdle
                       }`}
                     >
@@ -720,7 +712,7 @@ export default function TrackOrderPage() {
 
             {visibleOrders.length === 0 ? (
               <div
-                className={`rounded-3xl p-8 text-center space-y-2 ${t.surface}`}
+                className={`rounded-2xl p-8 text-center space-y-2 ${t.surface}`}
               >
                 <p className={`text-sm font-semibold ${t.titleText}`}>
                   {lang === "bn"
@@ -729,7 +721,7 @@ export default function TrackOrderPage() {
                 </p>
                 <p className={`text-xs ${t.mutedText}`}>
                   {lang === "bn"
-                    ? "সঠিক Order ID এবং অর্ডার করার সময় ব্যবহৃত সঠিক মোবাইল নম্বর বা ইমেইল একসাথে দিন।"
+                    ? "সঠিক Order ID এবং অর্ডারের সময় ব্যবহৃত মোবাইল নম্বর বা ইমেইল একসাথে দিন।"
                     : "Please make sure both the Order ID and the exact Phone Number or Email used during checkout match an existing order."}
                 </p>
               </div>
@@ -771,7 +763,7 @@ export default function TrackOrderPage() {
                 return (
                   <div
                     key={order._id}
-                    className={`rounded-3xl p-5 sm:p-6 space-y-5 ${t.surface}`}
+                    className={`rounded-2xl p-5 sm:p-6 space-y-5 ${t.surface}`}
                   >
                     <div
                       className={`flex flex-wrap items-start justify-between gap-3 pb-3 border-b ${
@@ -853,7 +845,7 @@ export default function TrackOrderPage() {
 
                     {/* Progress Stepper */}
                     {isCancelled ? (
-                      <div className="bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs font-semibold px-4 py-2.5 rounded-2xl">
+                      <div className="bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs font-semibold px-4 py-2.5 rounded-xl">
                         {lang === "bn"
                           ? "এই অর্ডারটি বাতিল করা হয়েছে। সহায়তার জন্য সাপোর্টে যোগাযোগ করুন।"
                           : "This order has been cancelled. For assistance, contact support."}
@@ -888,10 +880,10 @@ export default function TrackOrderPage() {
                       </div>
                     )}
 
-                    {/* Courier Tracking Card (when available) */}
+                    {/* Courier Tracking Card */}
                     {(order.courierName || trackingCode || liveCourierLabel) && (
                       <div
-                        className={`rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surfaceAlt}`}
+                        className={`rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${t.surfaceAlt}`}
                       >
                         <div className="flex items-start gap-2.5">
                           <Truck
@@ -919,7 +911,7 @@ export default function TrackOrderPage() {
                               <div className="flex items-center gap-2 flex-wrap">
                                 <span className={`font-mono ${t.bodyText}`}>
                                   {lang === "bn"
-                                    ? "ট্র্যাকিং/কনসাইনমেন্ট আইডি:"
+                                    ? "ট্র্যাকিং আইডি:"
                                     : "Tracking ID:"}{" "}
                                   {trackingCode}
                                 </span>
@@ -959,7 +951,7 @@ export default function TrackOrderPage() {
                             href={courierUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-3.5 py-2 rounded-xl shrink-0 ${t.cta}`}
+                            className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-lg shrink-0 ${t.cta}`}
                           >
                             <span>
                               {lang === "bn"
@@ -1038,7 +1030,7 @@ export default function TrackOrderPage() {
                         href={`${WHATSAPP_WA_LINK}?text=${whatsappSupportText}`}
                         target="_blank"
                         rel="noreferrer"
-                        className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl ${t.pillBtn}`}
+                        className={`inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-lg ${t.pillBtn}`}
                       >
                         <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
                         <span>
@@ -1057,7 +1049,7 @@ export default function TrackOrderPage() {
       </main>
 
       {/* Footer */}
-      <footer className={`px-4 py-4 text-xs ${t.footerBg}`}>
+      <footer className={`px-4 py-4 pb-12 sm:pb-4 text-xs ${t.footerBg}`}>
         <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
           <span>
             {lang === "bn"
