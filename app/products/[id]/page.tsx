@@ -18,7 +18,7 @@ import {
   Plus,
   CheckCircle2,
   MessageCircle,
-  Sparkles,
+  Camera,
   Sun,
   Moon,
   Globe,
@@ -58,7 +58,6 @@ type Lang = "en" | "bn";
 type ThemeMode = "night" | "light";
 
 const BRAND_NAME = "MAVÉRON";
-const BRAND_TAGLINE = "ELEVATE YOUR EVERYDAY";
 const WHATSAPP_DISPLAY = "01533919648";
 const WHATSAPP_WA_LINK = "https://wa.me/8801533919648";
 
@@ -148,7 +147,6 @@ function resolveColorImages(
   return map;
 }
 
-// Strict filter: ONLY approved reviews with valid productId and content
 function sanitizeReviews(raw: unknown): ProductReview[] {
   if (!Array.isArray(raw)) return [];
   const blocked = new Set([
@@ -308,9 +306,11 @@ function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
   const parsedColors = parseStringArray(item.colors);
   const colorImages = resolveColorImages(item, parsedColors, imgs);
 
+  const productName = String(item.name || `${BRAND_NAME} Product`);
+
   return {
     id: String(item._id || item.id || idx),
-    name: String(item.name || `${BRAND_NAME} Product`),
+    name: productName,
     category,
     subCategory,
     price: Number(item.price) || 0,
@@ -327,11 +327,11 @@ function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
     colors: parsedColors.length > 0 ? parsedColors : undefined,
     specs: String(
       item.specs ||
-        "Authentic quality • Checked before dispatch • COD, bKash, Nagad & Rocket supported"
+        `Category: ${subCategory} • Checked before dispatch • Delivery across Bangladesh`
     ),
     description: String(
       item.description ||
-        `${String(item.name || "This product")} from ${BRAND_NAME} (${BRAND_TAGLINE}) is crafted for everyday comfort, style, and reliable performance.`
+        `${productName} available from ${BRAND_NAME} with cash on delivery and easy exchange support.`
     ),
     stock: item.stock !== undefined ? Math.max(0, Number(item.stock)) : 10,
   };
@@ -571,7 +571,12 @@ function ProductDetailsContent() {
 
   const frequentlyBoughtTogether = useMemo(() => {
     if (!product) return [];
-    return allProducts.filter((p) => p.id !== product.id).slice(0, 2);
+    const others = allProducts.filter((p) => p.id !== product.id);
+    const sameSub = others.filter((p) => p.subCategory === product.subCategory);
+    const sameCat = others.filter(
+      (p) => p.category === product.category && p.subCategory !== product.subCategory
+    );
+    return [...sameSub, ...sameCat, ...others].slice(0, 2);
   }, [allProducts, product]);
 
   const avgRating = useMemo(() => {
@@ -591,7 +596,9 @@ function ProductDetailsContent() {
 
   const displayedMainImage = useMemo(() => {
     if (!product) return "/hero-banner.jpg";
-    return product.images[activeImgIdx] || product.images[0] || "/hero-banner.jpg";
+    return (
+      product.images[activeImgIdx] || product.images[0] || "/hero-banner.jpg"
+    );
   }, [product, activeImgIdx]);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -607,9 +614,6 @@ function ProductDetailsContent() {
     setZoomOrigin(`${x.toFixed(1)}% ${y.toFixed(1)}%`);
   };
 
-  // Since the Cart Drawer lives on the home page ("/"), saving to localStorage ("maveron_cart")
-  // + sessionStorage ("maveron_pending_checkout", "maveron_open_cart_drawer") and navigating to
-  // "/?cart=open#cart" opens the home page Cart Drawer immediately with the newly added item.
   const pushToCartStorage = (
     targetProduct: ApiProduct,
     qty: number,
@@ -625,7 +629,8 @@ function ProductDetailsContent() {
       const current = Array.isArray(parsed) ? [...parsed] : [];
 
       const chosenImg =
-        (optColor && targetProduct.colorImages?.[optColor.trim().toLowerCase()]) ||
+        (optColor &&
+          targetProduct.colorImages?.[optColor.trim().toLowerCase()]) ||
         targetProduct.images[activeImgIdx] ||
         targetProduct.images[0] ||
         "/hero-banner.jpg";
@@ -730,7 +735,9 @@ function ProductDetailsContent() {
       }
 
       if (openHomeCartDrawer) {
-        window.location.assign("/?cart=open#cart");
+        window.setTimeout(() => {
+          window.location.assign("/?cart=open#cart");
+        }, 180);
       }
       return true;
     } catch {
@@ -842,8 +849,8 @@ function ProductDetailsContent() {
       if (res.ok && data?.success) {
         setReviewNotice(
           lang === "bn"
-            ? "রিভিউ জমা হয়েছে! অ্যাডমিন অ্যাপ্রুভ করলে এই প্রোডাক্টের রিভিউতে দেখা যাবে।"
-            : "Review submitted! It will appear on this product once approved by admin."
+            ? "রিভিউ জমা হয়েছে! অনুমোদনের পর এই প্রোডাক্টে দেখা যাবে।"
+            : "Review submitted! It will appear here once approved."
         );
         setRevName("");
         setRevComment("");
@@ -939,61 +946,77 @@ function ProductDetailsContent() {
         suppressHydrationWarning
         className={`sticky top-0 z-30 ${t.headerBg}`}
       >
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
-          <Link
-            href="/"
-            className={`inline-flex items-center gap-2 text-sm font-bold whitespace-nowrap ${t.titleText}`}
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{BRAND_NAME}</span>
-          </Link>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              suppressHydrationWarning
-              onClick={toggleThemeMode}
-              aria-label="Toggle Theme"
-              className={`h-9 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer ${t.pillBtn}`}
+        <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+          {/* Left: Back + Brand */}
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              aria-label="Back to store"
+              className={`p-2 -ml-2 rounded-lg transition ${
+                isLight ? "hover:bg-zinc-100 text-zinc-700" : "hover:bg-zinc-900 text-zinc-300"
+              }`}
             >
-              {isLight ? (
-                <Moon className="w-3.5 h-3.5" />
-              ) : (
-                <Sun className="w-3.5 h-3.5" />
-              )}
-              <span suppressHydrationWarning className="hidden sm:inline">
-                {isLight
-                  ? isMounted && lang === "bn"
-                    ? "নাইট"
-                    : "Night"
-                  : isMounted && lang === "bn"
-                  ? "লাইট"
-                  : "Light"}
+              <ArrowLeft className="w-4 h-4" />
+            </Link>
+            <Link href="/" className="flex items-center gap-2">
+              <img
+                src="/logo.png"
+                alt={BRAND_NAME}
+                className="h-7 w-7 rounded-lg object-contain"
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = "none";
+                }}
+              />
+              <span className={`text-base font-black tracking-wider ${t.titleText}`}>
+                {BRAND_NAME}
               </span>
-            </button>
+            </Link>
+          </div>
 
+          {/* Right: Clean Utility Controls + Cart */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               suppressHydrationWarning
               onClick={toggleLanguage}
-              className={`h-9 px-3 rounded-full inline-flex items-center gap-1 text-xs font-bold cursor-pointer ${t.pillBtn}`}
+              className={`h-8 px-2.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                isLight
+                  ? "text-zinc-700 hover:bg-zinc-100"
+                  : "text-zinc-300 hover:bg-zinc-900"
+              }`}
             >
-              <Globe className="w-3.5 h-3.5" />
               <span suppressHydrationWarning>
                 {isMounted && lang === "bn" ? "EN" : "বাংলা"}
               </span>
             </button>
 
-            <a
-              href={WHATSAPP_WA_LINK}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`WhatsApp ${WHATSAPP_DISPLAY}`}
-              title="WhatsApp"
-              className="w-9 h-9 inline-flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-full shrink-0"
+            <button
+              type="button"
+              suppressHydrationWarning
+              onClick={toggleThemeMode}
+              aria-label="Toggle Theme"
+              className={`w-8 h-8 rounded-lg inline-flex items-center justify-center transition cursor-pointer ${
+                isLight
+                  ? "text-zinc-700 hover:bg-zinc-100"
+                  : "text-zinc-300 hover:bg-zinc-900"
+              }`}
             >
-              <MessageCircle className="w-4 h-4" />
-            </a>
+              {isLight ? (
+                <Moon className="w-4 h-4" />
+              ) : (
+                <Sun className="w-4 h-4" />
+              )}
+            </button>
+
+            <Link
+              href="/?cart=open#cart"
+              className={`h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition ${t.cta}`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span suppressHydrationWarning>
+                {isMounted && lang === "bn" ? "কার্ট" : "Cart"}
+              </span>
+            </Link>
           </div>
         </div>
       </header>
@@ -1110,17 +1133,12 @@ function ProductDetailsContent() {
             </p>
 
             {product.specs && (
-              <div
-                suppressHydrationWarning
-                className={`rounded-2xl p-3.5 text-xs ${t.surfaceAlt} ${t.bodyText}`}
-              >
-                <span className={`font-bold block mb-1 ${t.titleText}`}>
-                  {isMounted && lang === "bn"
-                    ? "স্পেসিফিকেশন:"
-                    : "Specifications:"}
+              <p className={`text-xs ${t.mutedText}`}>
+                <span className={`font-semibold ${t.bodyText}`}>
+                  {isMounted && lang === "bn" ? "বিবরণ: " : "Details: "}
                 </span>
                 {product.specs}
-              </div>
+              </p>
             )}
 
             {product.sizes && product.sizes.length > 0 && (
@@ -1246,7 +1264,7 @@ function ProductDetailsContent() {
                 <p className={t.mutedText}>
                   {isMounted && lang === "bn"
                     ? "আনবক্সিং ভিডিওসহ ৭ দিনের এক্সচেঞ্জ সুবিধা।"
-                    : "7-day easy size/item exchange with parcel video."}
+                    : "7-day size or item exchange with unboxing video."}
                 </p>
               </div>
               <div
@@ -1283,9 +1301,9 @@ function ProductDetailsContent() {
               {[product, ...frequentlyBoughtTogether].map((item, i) => (
                 <React.Fragment key={item.id}>
                   {i > 0 && <Plus className={`w-4 h-4 ${t.mutedText}`} />}
-                  <div
-                    suppressHydrationWarning
-                    className={`flex items-center gap-3 p-3 rounded-2xl ${t.surfaceAlt}`}
+                  <Link
+                    href={`/products/${item.id}`}
+                    className={`flex items-center gap-3 p-3 rounded-2xl transition hover:opacity-90 ${t.surfaceAlt}`}
                   >
                     <img
                       src={item.images[0]}
@@ -1300,7 +1318,7 @@ function ProductDetailsContent() {
                         ৳{item.price}
                       </p>
                     </div>
-                  </div>
+                  </Link>
                 </React.Fragment>
               ))}
               <button
@@ -1319,7 +1337,6 @@ function ProductDetailsContent() {
           </div>
         )}
 
-        {/* Upgraded Product-Scoped Customer Reviews Section */}
         <div
           suppressHydrationWarning
           className={`rounded-3xl p-6 space-y-6 ${t.surface}`}
@@ -1329,12 +1346,12 @@ function ProductDetailsContent() {
               <h2 className={`text-lg font-bold ${t.titleText}`}>
                 {isMounted && lang === "bn"
                   ? `কাস্টমার রিভিউ (${reviews.length})`
-                  : `Customer Reviews with Photos (${reviews.length})`}
+                  : `Customer Reviews (${reviews.length})`}
               </h2>
               <p className={`text-xs mt-0.5 ${t.mutedText}`}>
                 {isMounted && lang === "bn"
-                  ? `${product.name}-এর জন্য যাচাইকৃত ও অনুমোদিত রিভিউ`
-                  : `Verified & approved reviews specifically for ${product.name}`}
+                  ? `${product.name} সম্পর্কে ক্রেতাদের মতামত`
+                  : `Reviews for ${product.name}`}
               </p>
             </div>
 
@@ -1383,7 +1400,7 @@ function ProductDetailsContent() {
           )}
 
           <form onSubmit={handleReviewSubmit} className="space-y-3">
-            <div className="grid sm:grid-cols-12 gap-2.5">
+            <div className="grid sm:grid-cols-12 gap-2.5 items-center">
               <input
                 type="text"
                 required
@@ -1392,35 +1409,50 @@ function ProductDetailsContent() {
                 }
                 value={revName}
                 onChange={(e) => setRevName(e.target.value)}
-                className={`sm:col-span-3 rounded-xl px-3.5 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+                className={`sm:col-span-3 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
               />
-              <select
-                value={revRating}
-                onChange={(e) => setRevRating(Number(e.target.value))}
-                className={`sm:col-span-2 rounded-xl px-3 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+
+              <div
+                className={`sm:col-span-2 rounded-xl px-2.5 py-2 flex items-center justify-center gap-1 ${t.input}`}
+                role="group"
+                aria-label="Rating"
               >
-                <option value={5}>5 ★</option>
-                <option value={4}>4 ★</option>
-                <option value={3}>3 ★</option>
-                <option value={2}>2 ★</option>
-                <option value={1}>1 ★</option>
-              </select>
+                {[1, 2, 3, 4, 5].map((starVal) => (
+                  <button
+                    key={starVal}
+                    type="button"
+                    onClick={() => setRevRating(starVal)}
+                    aria-label={`${starVal} star`}
+                    className="p-0.5 cursor-pointer"
+                  >
+                    <Star
+                      className={`w-4 h-4 ${
+                        revRating >= starVal
+                          ? "fill-amber-400 text-amber-400"
+                          : "text-zinc-500"
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+
               <input
                 type="text"
                 required
                 placeholder={
                   isMounted && lang === "bn"
-                    ? "রিসিভ করা প্রোডাক্ট নিয়ে রিভিউ লিখুন... *"
-                    : "Write review about received product... *"
+                    ? "প্রোডাক্ট নিয়ে আপনার মতামত লিখুন... *"
+                    : "Write your review about this product... *"
                 }
                 value={revComment}
                 onChange={(e) => setRevComment(e.target.value)}
-                className={`sm:col-span-5 rounded-xl px-3.5 py-2 text-xs sm:text-sm outline-none ${t.input}`}
+                className={`sm:col-span-5 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm outline-none ${t.input}`}
               />
+
               <button
                 type="submit"
                 disabled={uploadingPhoto || submittingReview}
-                className={`sm:col-span-2 disabled:opacity-50 text-xs sm:text-sm font-extrabold py-2 px-4 rounded-xl cursor-pointer ${t.cta}`}
+                className={`sm:col-span-2 disabled:opacity-50 text-xs sm:text-sm font-extrabold py-2.5 px-4 rounded-xl cursor-pointer ${t.cta}`}
               >
                 {uploadingPhoto
                   ? isMounted && lang === "bn"
@@ -1440,7 +1472,7 @@ function ProductDetailsContent() {
               <label
                 className={`inline-flex items-center gap-2 text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer ${t.pillBtn}`}
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Camera className="w-3.5 h-3.5" />
                 <span suppressHydrationWarning>
                   {uploadingPhoto
                     ? isMounted && lang === "bn"
@@ -1451,8 +1483,8 @@ function ProductDetailsContent() {
                       ? "ছবি যুক্ত হয়েছে"
                       : "Photo Attached"
                     : isMounted && lang === "bn"
-                    ? "প্রোডাক্টের ছবি যোগ করুন"
-                    : "Add Product Photo"}
+                    ? "ছবি যোগ করুন"
+                    : "Add Photo"}
                 </span>
                 <input
                   type="file"
@@ -1501,13 +1533,13 @@ function ProductDetailsContent() {
             >
               <p className={`text-sm font-bold ${t.titleText}`}>
                 {isMounted && lang === "bn"
-                  ? "এই প্রোডাক্টে এখনো কোনো অনুমোদিত রিভিউ নেই"
-                  : "No approved reviews for this product yet"}
+                  ? "এই প্রোডাক্টে এখনো কোনো রিভিউ নেই"
+                  : "No reviews for this product yet"}
               </p>
               <p className={`text-xs ${t.mutedText}`}>
                 {isMounted && lang === "bn"
-                  ? "প্রোডাক্টটি ব্যবহার করে থাকলে আপনার প্রথম রিভিউ ও ছবি শেয়ার করুন।"
-                  : "Bought this item? Share your experience and product photo above."}
+                  ? "প্রোডাক্টটি নিয়ে থাকলে আপনার অভিজ্ঞতা শেয়ার করুন।"
+                  : "Bought this item? Share your feedback above."}
               </p>
             </div>
           ) : (
@@ -1536,8 +1568,8 @@ function ProductDetailsContent() {
                     <div className="flex items-center justify-between text-[11px] pt-0.5">
                       <span className="text-emerald-500 font-semibold">
                         {isMounted && lang === "bn"
-                          ? "যাচাইকৃত ক্রেতা"
-                          : "Verified Review"}
+                          ? "ক্রেতা রিভিউ"
+                          : "Customer Review"}
                       </span>
                       {r.createdAt && (
                         <span className={t.mutedText}>
