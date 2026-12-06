@@ -93,8 +93,7 @@ function SearchResultsContent() {
     setInputValue(q);
     setSelectedCategory(cat);
   }, [searchParams]);
-
-  // Fetch products from API with localStorage fallback
+// Fetch products from API with localStorage fallback
   useEffect(() => {
     let active = true;
 
@@ -110,7 +109,7 @@ function SearchResultsContent() {
             ? data.products
             : [];
           if (active && list.length > 0) {
-            setProducts(list.map(normalizeProduct).filter((p) => p.id));
+            setProducts(list.map(normalizeProduct).filter((p: any) => p.id));
             setLoading(false);
             return;
           }
@@ -131,7 +130,7 @@ function SearchResultsContent() {
           if (raw) {
             const parsed = JSON.parse(raw);
             if (Array.isArray(parsed) && parsed.length > 0 && active) {
-              setProducts(parsed.map(normalizeProduct).filter((p) => p.id));
+              setProducts(parsed.map(normalizeProduct).filter((p: any) => p.id));
               break;
             }
           }
@@ -152,13 +151,13 @@ function SearchResultsContent() {
   // Derive available categories from loaded products
   const categories = useMemo(() => {
     const set = new Set<string>();
-    products.forEach((p) => {
+    products.forEach((p: any) => {
       const cat = (p.subCategory || p.category || "").trim();
       if (cat) set.add(cat);
     });
     return Array.from(set);
   }, [products]);
-
+  
   // Filter and sort matching products
   const filteredProducts = useMemo(() => {
     const term = query.trim().toLowerCase();
