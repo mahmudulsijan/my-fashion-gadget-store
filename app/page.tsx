@@ -869,6 +869,7 @@ export default function HomeStore() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [hoveredProductId, setHoveredProductId] = useState<string | null>(null);
+  const [sizeErrorProductId, setSizeErrorProductId] = useState<string | null>(null);
 
   // Navigation & Catalog States
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1577,7 +1578,7 @@ useEffect(() => {
                 prod.sizes.length > 0
               ) {
                 if (!next[prod.id] || !prod.sizes.includes(next[prod.id])) {
-                  next[prod.id] = prod.sizes[0];
+                
                 }
               }
             }
@@ -3022,12 +3023,26 @@ setResettingPassword(true);
         return;
       }
 
-      const chosenSize =
+     const requiresSize =
         product.category === "fashion" &&
-        product.sizes &&
-        product.sizes.length > 0
-          ? selectedSizes[product.id] || product.sizes[0]
-          : undefined;
+        Array.isArray(product.sizes) &&
+        product.sizes.length > 0;
+
+      const chosenSize = requiresSize ? selectedSizes[product.id] : undefined;
+
+      if (requiresSize && !chosenSize) {
+        setSizeErrorProductId(product.id);
+        notify(
+          lang === "bn"
+            ? `"${product.name}" কার্টে যোগ করার আগে একটি সাইজ সিলেক্ট করুন`
+            : `Please select a size for "${product.name}" before adding to cart`
+        );
+        return;
+      }
+
+      if (sizeErrorProductId === product.id) {
+        setSizeErrorProductId(null);
+      }
       const chosenColor =
         product.colors && product.colors.length > 0
           ? selectedColors[product.id] || product.colors[0]
@@ -3111,7 +3126,7 @@ setResettingPassword(true);
         });
       }
     },
-    [cart, lang, notify, selectedColors, selectedSizes]
+    [cart, lang, notify, selectedColors, selectedSizes, sizeErrorProductId]
   );
 
   const updateQty = useCallback(
@@ -4401,16 +4416,20 @@ const selectedWalletInfo =
                   isWishlisted={isLiked}
                   isHovered={hoveredProductId === product.id}
                   selectedColor={chosenColor}
-                  selectedSize={selectedSizes[product.id] || product.sizes?.[0]}
+                  selectedSize={selectedSizes[product.id]}
+                  sizeError={sizeErrorProductId === product.id}
                   activeImage={activeImage}
                   viewMode={viewMode}
                   onHoverChange={setHoveredProductId}
                   onSelectColor={(pid, col) =>
                     setSelectedColors((prev) => ({ ...prev, [pid]: col }))
                   }
-                  onSelectSize={(pid, sz) =>
-                    setSelectedSizes((prev) => ({ ...prev, [pid]: sz }))
-                  }
+                 onSelectSize={(pid, sz) => {
+  setSelectedSizes((prev) => ({ ...prev, [pid]: sz }));
+  if (sizeErrorProductId === pid) {
+    setSizeErrorProductId(null);
+  }
+}}
                   onToggleWishlist={toggleWishlist}
                   onQuickView={setQuickViewProduct}
                   onAddToCart={(p) => {
@@ -6712,197 +6731,230 @@ const selectedWalletInfo =
 )}
 
 {/* Quick View Modal + Related Products */}
-      {isMounted && quickViewProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 overflow-y-auto">
-          <div
-            className={`rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl my-auto ${t.surface}`}
-          >
-            <div className="grid sm:grid-cols-2">
-              <div
-                className={`aspect-square ${
-                  isLight ? "bg-zinc-100" : "bg-zinc-900"
-                }`}
+{isMounted && quickViewProduct && (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 overflow-y-auto">
+    <div
+      className={`rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl my-auto ${t.surface}`}
+    >
+      <div className="grid sm:grid-cols-2">
+        <div
+          className={`aspect-square ${
+            isLight ? "bg-zinc-100" : "bg-zinc-900"
+          }`}
+        >
+          <img
+            src={getImageForColor(
+              quickViewProduct!,
+              selectedColors[quickViewProduct!.id] ||
+                quickViewProduct!.colors?.[0]
+            )}
+            alt={quickViewProduct!.name}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-cover"
+          />
+        </div>
+        <div className="p-6 flex flex-col justify-between space-y-4">
+          <div>
+            <div className="flex items-start justify-between gap-2">
+              <span
+                className={`text-[11px] font-bold uppercase tracking-wider ${t.mutedText}`}
               >
-                <img
-                  src={getImageForColor(
-                    quickViewProduct!,
-                    selectedColors[quickViewProduct!.id] ||
-                      quickViewProduct!.colors?.[0]
-                  )}
-                  alt={quickViewProduct!.name}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="p-6 flex flex-col justify-between space-y-4">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <span
-                      className={`text-[11px] font-bold uppercase tracking-wider ${t.mutedText}`}
-                    >
-                      {catLabelText(quickViewProduct!.subCategory)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setQuickViewProduct(null)}
-                      className={`p-1 rounded-full cursor-pointer ${t.pillBtn}`}
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                {catLabelText(quickViewProduct!.subCategory)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuickViewProduct(null)}
+                className={`p-1 rounded-full cursor-pointer ${t.pillBtn}`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <h3 className={`text-lg font-bold mt-1 ${t.titleText}`}>
+              {quickViewProduct!.name}
+            </h3>
+
+            <div className="flex items-center gap-2 mt-1.5">
+              <span className={`text-lg font-extrabold ${t.titleText}`}>
+                ৳{quickViewProduct!.price}
+              </span>
+              {quickViewProduct!.oldPrice && (
+                <span className={`text-xs line-through ${t.mutedText}`}>
+                  ৳{quickViewProduct!.oldPrice}
+                </span>
+              )}
+            </div>
+
+            {quickViewProduct!.description && (
+              <p className={`text-xs mt-3 leading-relaxed ${t.mutedText}`}>
+                {quickViewProduct!.description}
+              </p>
+            )}
+
+            {Array.isArray(quickViewProduct?.sizes) &&
+              (quickViewProduct?.sizes?.length ?? 0) > 0 && (
+                <div
+                  className={`mt-4 rounded-xl p-2.5 transition ${
+                    selectedSizes[quickViewProduct?.id || ""] === "__MISSING__"
+                      ? "border border-rose-500 bg-rose-500/10"
+                      : "border border-transparent"
+                  }`}
+                >
+                  <span className={`text-xs font-semibold block mb-1.5 ${t.mutedText}`}>
+                    {lang === "bn"
+                      ? "সাইজ নির্বাচন করুন: *"
+                      : "Select Size: *"}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {quickViewProduct?.sizes?.map((sz) => (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() =>
+                          setSelectedSizes((prev) => ({
+                            ...prev,
+                            [quickViewProduct?.id || ""]: sz,
+                          }))
+                        }
+                        className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer transition ${
+                          selectedSizes[quickViewProduct?.id || ""] === sz
+                            ? t.chipActive
+                            : t.chipIdle
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    ))}
                   </div>
-
-                  <h3 className={`text-lg font-bold mt-1 ${t.titleText}`}>
-                    {quickViewProduct!.name}
-                  </h3>
-
-                  <div className="flex items-center gap-2 mt-1.5">
-                    <span className={`text-lg font-extrabold ${t.titleText}`}>
-                      ৳{quickViewProduct!.price}
-                    </span>
-                    {quickViewProduct!.oldPrice && (
-                      <span className={`text-xs line-through ${t.mutedText}`}>
-                        ৳{quickViewProduct!.oldPrice}
-                      </span>
-                    )}
-                  </div>
-
-                  {quickViewProduct!.description && (
-                    <p className={`text-xs mt-3 leading-relaxed ${t.mutedText}`}>
-                      {quickViewProduct!.description}
+                  {selectedSizes[quickViewProduct?.id || ""] === "__MISSING__" && (
+                    <p className="mt-1.5 text-[11px] font-semibold text-rose-500">
+                      {lang === "bn"
+                        ? "কার্টে যোগ করার আগে একটি সাইজ সিলেক্ট করুন।"
+                        : "Please select a size before adding to cart."}
                     </p>
                   )}
+                </div>
+              )}
 
-                 {quickViewProduct?.category === "fashion" &&
-        Array.isArray(quickViewProduct?.sizes) &&
-        (quickViewProduct?.sizes?.length ?? 0) > 0 && (
-          <div className="mt-4">
-            <span className={`text-xs block mb-1.5 ${t.mutedText}`}>
-              {lang === "bn" ? "সাইজ নির্বাচন করুন:" : "Select Size:"}
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {quickViewProduct?.sizes?.map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() =>
-                    setSelectedSizes((prev) => ({
-                      ...prev,
-                      [quickViewProduct?.id || ""]: sz,
-                    }))
-                  }
-                  className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
-                    (selectedSizes[quickViewProduct?.id || ""] ||
-                      quickViewProduct?.sizes?.[0]) === sz
-                      ? t.chipActive
-                      : t.chipIdle
-                  }`}
-                >
-                  {sz}
-                </button>
-              ))}
-            </div>
+            {Array.isArray(quickViewProduct?.colors) &&
+              (quickViewProduct?.colors?.length ?? 0) > 0 && (
+                <div className="mt-3">
+                  <span className={`text-xs block mb-1.5 ${t.mutedText}`}>
+                    {lang === "bn" ? "কালার নির্বাচন করুন:" : "Select Color:"}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {quickViewProduct?.colors?.map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() =>
+                          setSelectedColors((prev) => ({
+                            ...prev,
+                            [quickViewProduct?.id || ""]: col,
+                          }))
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
+                          (selectedColors[quickViewProduct?.id || ""] ||
+                            quickViewProduct?.colors?.[0]) === col
+                            ? t.chipActive
+                            : t.chipIdle
+                        }`}
+                      >
+                        {col}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
-        )}
 
-       {Array.isArray(quickViewProduct?.colors) &&
-        (quickViewProduct?.colors?.length ?? 0) > 0 && (
-          <div className="mt-3">
-            <span className={`text-xs block mb-1.5 ${t.mutedText}`}>
-              {lang === "bn" ? "কালার নির্বাচন করুন:" : "Select Color:"}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {quickViewProduct?.colors?.map((col) => (
-                <button
-                  key={col}
-                  type="button"
-                  onClick={() =>
-                    setSelectedColors((prev) => ({
-                      ...prev,
-                      [quickViewProduct?.id || ""]: col,
-                    }))
-                  }
-                  className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
-                    (selectedColors[quickViewProduct?.id || ""] ||
-                      quickViewProduct?.colors?.[0]) === col
-                      ? t.chipActive
-                      : t.chipIdle
-                  }`}
-                >
-                  {col}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-    </div>
+          <button
+            type="button"
+            onClick={() => {
+              const target = quickViewProduct;
+              if (!target) return;
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = quickViewProduct;
-                    setQuickViewProduct(null);
-                   if (target) {
-  addToCart(target, true);
-}
-                  }}
-                  className={`w-full text-sm font-extrabold py-3 rounded-xl transition cursor-pointer ${t.silverCta}`}
-                >
-                  {lang === "bn"
-                    ? `কার্টে যোগ করুন — ৳${quickViewProduct?.price ?? 0}`
-                    : `Add to Cart — ৳${quickViewProduct?.price ?? 0}`}
-                </button>
-              </div>
-            </div>
+              const hasSizes =
+                Array.isArray(target.sizes) && target.sizes.length > 0;
+              const chosenSize = (selectedSizes[target.id] || "").trim();
 
-            {relatedProducts.length > 0 && (
-              <div
-                className={`p-5 border-t space-y-3 ${t.surfaceAlt} ${
-                  isLight ? "border-zinc-200" : "border-zinc-800"
+              if (hasSizes && (!chosenSize || chosenSize === "__MISSING__")) {
+                setSelectedSizes((prev) => ({
+                  ...prev,
+                  [target.id]: "__MISSING__",
+                }));
+                if (typeof notify === "function") {
+                  notify(
+                    lang === "bn"
+                      ? "আগে প্রোডাক্টের সাইজ সিলেক্ট করুন!"
+                      : "Please select a size first!"
+                  );
+                }
+                return;
+              }
+
+              setQuickViewProduct(null);
+              addToCart(target, true);
+            }}
+            className={`w-full text-sm font-extrabold py-3 rounded-xl transition cursor-pointer ${t.silverCta}`}
+          >
+            {lang === "bn"
+              ? `কার্টে যোগ করুন — ৳${quickViewProduct?.price ?? 0}`
+              : `Add to Cart — ৳${quickViewProduct?.price ?? 0}`}
+          </button>
+        </div>
+      </div>
+
+      {relatedProducts.length > 0 && (
+        <div
+          className={`p-5 border-t space-y-3 ${t.surfaceAlt} ${
+            isLight ? "border-zinc-200" : "border-zinc-800"
+          }`}
+        >
+          <p
+            className={`text-xs font-bold uppercase tracking-wider ${t.mutedText}`}
+          >
+            {lang === "bn" ? "রিলেটেড প্রোডাক্টস" : "Related Products"}
+          </p>
+          <div className="grid grid-cols-3 gap-3">
+            {relatedProducts.map((rel) => (
+              <button
+                key={rel.id}
+                type="button"
+                onClick={() => setQuickViewProduct(rel)}
+                className={`text-left p-2 rounded-2xl transition cursor-pointer ${t.surface} ${
+                  isLight
+                    ? "hover:border-zinc-400"
+                    : "hover:border-zinc-600"
                 }`}
               >
-                <p
-                  className={`text-xs font-bold uppercase tracking-wider ${t.mutedText}`}
-                >
-                  {lang === "bn" ? "রিলেটেড প্রোডাক্টস" : "Related Products"}
-                </p>
-                <div className="grid grid-cols-3 gap-3">
-                  {relatedProducts.map((rel) => (
-                    <button
-                      key={rel.id}
-                      type="button"
-                      onClick={() => setQuickViewProduct(rel)}
-                      className={`text-left p-2 rounded-2xl transition cursor-pointer ${t.surface} ${
-                        isLight
-                          ? "hover:border-zinc-400"
-                          : "hover:border-zinc-600"
-                      }`}
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-1.5">
-                        <img
-                          src={rel.image}
-                          alt={rel.name}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <p
-                        className={`text-xs font-semibold truncate ${t.titleText}`}
-                      >
-                        {rel.name}
-                      </p>
-                      <p className={`text-xs font-extrabold ${t.bodyText}`}>
-                        ৳{rel.price}
-                      </p>
-                    </button>
-                  ))}
+                <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-1.5">
+                  <img
+                    src={rel.image}
+                    alt={rel.name}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
-              </div>
-            )}
+                <p
+                  className={`text-xs font-semibold truncate ${t.titleText}`}
+                >
+                  {rel.name}
+                </p>
+                <p className={`text-xs font-extrabold ${t.bodyText}`}>
+                  ৳{rel.price}
+                </p>
+              </button>
+            ))}
           </div>
         </div>
       )}
+    </div>
+  </div>
+)}
+
 {/* Mobile-First Cart & Checkout Drawer */}
       {isMounted && isCartOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs">

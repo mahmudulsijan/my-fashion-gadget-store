@@ -1,116 +1,274 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { connectDB } from "@/app/lib/mongodb";
-import mongoose from "mongoose";
+import { Coupon, DiscountType, ICoupon } from "@/app/models/Coupon";
 
-export interface CouponItem {
-  _id?: string;
-  id?: string;
-  code: string;
-  status?: string;
-  active?: boolean;
-  discountType?: string;
-  discountValue?: number;
-  minOrderAmount?: number;
-  expiresAt?: string;
-  [key: string]: unknown;
+function toRecord(doc: unknown): Record<string, unknown> {
+  if (!doc || typeof doc !== "object") return {};
+  const plain =
+    typeof (doc as { toObject?: () => unknown }).toObject === "function"
+      ? (doc as { toObject: () => unknown }).toObject()
+      : doc;
+  return plain as Record<string, unknown>;
 }
 
-async function loadAllCoupons(): Promise<CouponItem[]> {
-  const globalForCoupons = globalThis as typeof globalThis & {
-    __maveronCouponsStore?: CouponItem[];
+function normalizeDiscountType(raw: unknown): DiscountType {
+  const val = String(raw ?? "").trim().toLowerCase();
+  if (val === "fixed" || val === "flat" || val === "amount") {
+    return "fixed";
+  }
+  return "percentage";
+}
+
+function parseOptionalDate(raw: unknown): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) {
+    return Number.isNaN(raw.getTime()) ? null : raw;
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    const dt = new Date(`${str}T23:59:59.999`);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const dt = new Date(str);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function parseOptionalPositiveNumber(raw: unknown): number | null {
+  if (raw === undefined || raw === null || raw === "") return null;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return num;
+}
+
+function formatCouponForAdmin(rawDoc: unknown) {
+  const doc = toRecord(rawDoc);
+  const id = String(doc._id ?? doc.id ?? "");
+  const discountType = normalizeDiscountType(doc.discountType ?? doc.type);
+  const discountValue = Number(doc.discountValue ?? doc.value ?? 0);
+  const isActive =
+    typeof doc.isActive === "boolean"
+      ? doc.isActive
+      : typeof doc.active === "boolean"
+      ? doc.active
+      : true;
+
+  return {
+    ...doc,
+    _id: id,
+    id,
+    code: String(doc.code ?? "").trim().toUpperCase(),
+    discountType,
+    discountValue,
+    // Keep compatibility with UI fields if read either way
+    type: discountType === "percentage" ? "percent" : "fixed",
+    value: discountValue,
+    minOrderAmount: Number(doc.minOrderAmount ?? 0),
+    maxDiscountAmount:
+      doc.maxDiscountAmount !== undefined && doc.maxDiscountAmount !== null
+        ? Number(doc.maxDiscountAmount)
+        : null,
+    isActive,
+    active: isActive,
+    expiresAt: doc.expiresAt
+      ? new Date(String(doc.expiresAt)).toISOString().slice(0, 10)
+      : "",
+    usageLimit:
+      doc.usageLimit !== undefined && doc.usageLimit !== null
+        ? Number(doc.usageLimit)
+        : null,
+    usedCount: Number(doc.usedCount ?? 0),
   };
-
-  // ১. MongoDB কানেকশন থাকলে coupons কালেকশন থেকে কুপন আনা
-  if (process.env.MONGODB_URI) {
-    try {
-      await connectDB();
-      if (Number(mongoose.connection.readyState) === 1 && mongoose.connection.db) {
-        const docs = await mongoose.connection.db
-          .collection("coupons")
-          .find({})
-          .toArray();
-
-        if (Array.isArray(docs) && docs.length > 0) {
-          const normalized = docs.map((doc) => ({
-            ...doc,
-            _id: doc._id ? String(doc._id) : undefined,
-            id: typeof doc.id === "string" ? doc.id : doc._id ? String(doc._id) : undefined,
-            code: String(doc.code || "").trim().toUpperCase(),
-            status:
-              typeof doc.status === "string"
-                ? doc.status
-                : doc.active === false
-                ? "inactive"
-                : "active",
-          })) as CouponItem[];
-
-          globalForCoupons.__maveronCouponsStore = normalized;
-          return normalized;
-        }
-      }
-    } catch {
-      // DB পাওয়া না গেলে মেমরি/ফাইল ফলব্যাকে যাবে
-    }
-  }
-
-  // ২. লোকাল ফাইল (.data/coupons.json) থাকলে সেখান থেকে কুপন আনা
-  try {
-    const { promises: fs } = await import("fs");
-    const path = await import("path");
-    const couponsFile = path.join(process.cwd(), ".data", "coupons.json");
-    const raw = await fs.readFile(couponsFile, "utf8");
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      globalForCoupons.__maveronCouponsStore = parsed;
-      return parsed as CouponItem[];
-    }
-  } catch {
-    // ফাইল না থাকলে ইগনোর করবে
-  }
-
-  // ৩. সর্বশেষ মেমরি স্টোর
-  return Array.isArray(globalForCoupons.__maveronCouponsStore)
-    ? globalForCoupons.__maveronCouponsStore
-    : [];
 }
 
-function isCouponActive(coupon: CouponItem): boolean {
-  if (typeof coupon.active === "boolean") {
-    return coupon.active;
-  }
-  const normalizedStatus = String(coupon.status ?? "active").trim().toLowerCase();
-  return normalizedStatus === "active" || normalizedStatus === "enabled";
-}
-
-
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
+    await connectDB();
+
     const { searchParams } = new URL(req.url);
     const codeParam = searchParams.get("code")?.trim().toUpperCase();
-
-    const allCoupons = await loadAllCoupons();
-    const activeCoupons = allCoupons.filter(isCouponActive);
+    const includeAll = searchParams.get("all") === "1";
 
     if (codeParam) {
-      const matched = activeCoupons.find(
-        (c) => String(c.code || "").trim().toUpperCase() === codeParam
-      );
-
-      if (!matched) {
+      const matched = await Coupon.findOne({ code: codeParam }).lean();
+      if (!matched || !matched.isActive) {
         return NextResponse.json(
           { valid: false, message: "Invalid or inactive coupon code." },
           { status: 404 }
         );
       }
 
-      return NextResponse.json({ valid: true, coupon: matched });
+      return NextResponse.json({
+        valid: true,
+        coupon: formatCouponForAdmin(matched),
+      });
     }
 
-    return NextResponse.json({ coupons: activeCoupons });
+    const query = includeAll ? {} : { isActive: true };
+    const docs = await Coupon.find(query).sort({ createdAt: -1 }).lean();
+    const coupons = docs.map((d) => formatCouponForAdmin(d));
+
+    return NextResponse.json({ coupons });
   } catch (error) {
     console.error("GET /api/coupons error:", error);
     return NextResponse.json(
       { valid: false, coupons: [], message: "Failed to load coupons." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = toRecord(await req.json());
+    const code = String(body.code ?? "")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "");
+
+    if (!code) {
+      return NextResponse.json(
+        { ok: false, success: false, message: "Coupon code is required." },
+        { status: 400 }
+      );
+    }
+
+    const discountType = normalizeDiscountType(body.discountType ?? body.type);
+    const discountValue = Number(body.discountValue ?? body.value ?? 0);
+
+    if (!Number.isFinite(discountValue) || discountValue <= 0) {
+      return NextResponse.json(
+        {
+          ok: false,
+          success: false,
+          message: "Valid discount value is required.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const minOrderAmount = Math.max(0, Number(body.minOrderAmount ?? 0) || 0);
+    const maxDiscountAmount = parseOptionalPositiveNumber(
+      body.maxDiscountAmount ?? body.maxDiscount
+    );
+    const usageLimit = parseOptionalPositiveNumber(body.usageLimit);
+    const expiresAt = parseOptionalDate(body.expiresAt);
+    const isActive =
+      typeof body.isActive === "boolean"
+        ? body.isActive
+        : typeof body.active === "boolean"
+        ? body.active
+        : true;
+
+    await connectDB();
+
+    const updatePayload: Partial<ICoupon> = {
+      code,
+      discountType,
+      discountValue,
+      minOrderAmount,
+      maxDiscountAmount: maxDiscountAmount ?? undefined,
+      isActive,
+      expiresAt,
+      usageLimit,
+    };
+
+    const saved = await Coupon.findOneAndUpdate(
+      { code },
+      {
+        $set: updatePayload,
+        $setOnInsert: { usedCount: 0 },
+      },
+      { upsert: true, new: true, runValidators: true }
+    ).lean();
+
+    const allDocs = await Coupon.find({}).sort({ createdAt: -1 }).lean();
+    const coupons = allDocs.map((d) => formatCouponForAdmin(d));
+
+    return NextResponse.json({
+      ok: true,
+      success: true,
+      coupon: saved ? formatCouponForAdmin(saved) : null,
+      coupons,
+    });
+  } catch (error) {
+    console.error("POST /api/coupons error:", error);
+    return NextResponse.json(
+      { ok: false, success: false, message: "Failed to save coupon." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const body = toRecord(await req.json());
+    const id = String(body.id ?? body._id ?? "").trim();
+    const code = String(body.code ?? "").trim().toUpperCase();
+
+    if (!id && !code) {
+      return NextResponse.json(
+        { ok: false, success: false, message: "Coupon id or code is required." },
+        { status: 400 }
+      );
+    }
+
+    await connectDB();
+
+    const filter = id ? { _id: id } : { code };
+    const updateData: Record<string, unknown> = {};
+
+    if (typeof body.isActive === "boolean") {
+      updateData.isActive = body.isActive;
+    } else if (typeof body.active === "boolean") {
+      updateData.isActive = body.active;
+    }
+
+    if (typeof body.usedCount === "number" && body.usedCount >= 0) {
+      updateData.usedCount = body.usedCount;
+    }
+
+    await Coupon.updateOne(filter, { $set: updateData });
+
+    const allDocs = await Coupon.find({}).sort({ createdAt: -1 }).lean();
+    const coupons = allDocs.map((d) => formatCouponForAdmin(d));
+
+    return NextResponse.json({ ok: true, success: true, coupons });
+  } catch (error) {
+    console.error("PATCH /api/coupons error:", error);
+    return NextResponse.json(
+      { ok: false, success: false, message: "Failed to update coupon." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const { searchParams } = new URL(req.url);
+    const id = String(searchParams.get("id") ?? "").trim();
+    const code = String(searchParams.get("code") ?? "").trim().toUpperCase();
+
+    if (!id && !code) {
+      return NextResponse.json(
+        { ok: false, success: false, message: "Coupon id or code is required." },
+        { status: 400 }
+      );
+    }
+
+    await connectDB();
+
+    const filter = id ? { _id: id } : { code };
+    await Coupon.deleteOne(filter);
+
+    const allDocs = await Coupon.find({}).sort({ createdAt: -1 }).lean();
+    const coupons = allDocs.map((d) => formatCouponForAdmin(d));
+
+    return NextResponse.json({ ok: true, success: true, coupons });
+  } catch (error) {
+    console.error("DELETE /api/coupons error:", error);
+    return NextResponse.json(
+      { ok: false, success: false, message: "Failed to delete coupon." },
       { status: 500 }
     );
   }

@@ -17,11 +17,9 @@ import {
   Star,
   Plus,
   CheckCircle2,
-  MessageCircle,
   Camera,
   Sun,
   Moon,
-  Globe,
   X,
   ZoomIn,
 } from "lucide-react";
@@ -58,8 +56,6 @@ type Lang = "en" | "bn";
 type ThemeMode = "night" | "light";
 
 const BRAND_NAME = "MAVÉRON";
-const WHATSAPP_DISPLAY = "01533919648";
-const WHATSAPP_WA_LINK = "https://wa.me/8801533919648";
 
 const CATEGORY_BN: Record<string, string> = {
   "Men's Fashion": "মেনস ফ্যাশন",
@@ -356,6 +352,7 @@ function ProductDetailsContent() {
 
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [selectedColor, setSelectedColor] = useState<string>("");
+  const [sizeError, setSizeError] = useState<boolean>(false);
   const [quantity, setQuantity] = useState(1);
   const [addedNotice, setAddedNotice] = useState(false);
 
@@ -481,7 +478,8 @@ function ProductDetailsContent() {
             setProduct(found);
             setActiveImgIdx(0);
             setQuantity(1);
-            setSelectedSize(found.sizes?.[0] || "");
+            setSelectedSize("");
+            setSizeError(false);
             setSelectedColor(found.colors?.[0] || "");
           } else {
             setProduct(null);
@@ -747,6 +745,14 @@ function ProductDetailsContent() {
 
   const handleAddCurrentToCart = () => {
     if (!product || product.stock <= 0) return;
+
+    const hasSizes = Array.isArray(product.sizes) && product.sizes.length > 0;
+    if (hasSizes && !selectedSize.trim()) {
+      setSizeError(true);
+      return;
+    }
+
+    setSizeError(false);
     const saved = pushToCartStorage(
       product,
       Math.min(product.stock, quantity),
@@ -762,6 +768,14 @@ function ProductDetailsContent() {
 
   const handleAddBundleToCart = () => {
     if (!product) return;
+
+    const hasSizes = Array.isArray(product.sizes) && product.sizes.length > 0;
+    if (hasSizes && !selectedSize.trim()) {
+      setSizeError(true);
+      return;
+    }
+
+    setSizeError(false);
     for (const item of frequentlyBoughtTogether) {
       if (item.stock > 0) {
         pushToCartStorage(item, 1, item.sizes?.[0], item.colors?.[0], false);
@@ -947,13 +961,14 @@ function ProductDetailsContent() {
         className={`sticky top-0 z-30 ${t.headerBg}`}
       >
         <div className="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
-          {/* Left: Back + Brand */}
           <div className="flex items-center gap-3">
             <Link
               href="/"
               aria-label="Back to store"
               className={`p-2 -ml-2 rounded-lg transition ${
-                isLight ? "hover:bg-zinc-100 text-zinc-700" : "hover:bg-zinc-900 text-zinc-300"
+                isLight
+                  ? "hover:bg-zinc-100 text-zinc-700"
+                  : "hover:bg-zinc-900 text-zinc-300"
               }`}
             >
               <ArrowLeft className="w-4 h-4" />
@@ -973,7 +988,6 @@ function ProductDetailsContent() {
             </Link>
           </div>
 
-          {/* Right: Clean Utility Controls + Cart */}
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
@@ -1142,19 +1156,36 @@ function ProductDetailsContent() {
             )}
 
             {product.sizes && product.sizes.length > 0 && (
-              <div className="space-y-1.5">
-                <span className={`text-xs font-bold block ${t.bodyText}`}>
-                  {isMounted && lang === "bn"
-                    ? "সাইজ নির্বাচন করুন:"
-                    : "Available Sizes:"}
-                </span>
+              <div
+                className={`space-y-2 rounded-2xl p-3 transition ${
+                  sizeError
+                    ? "border border-rose-500 bg-rose-500/10"
+                    : "border border-transparent"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-xs font-bold block ${t.bodyText}`}>
+                    {isMounted && lang === "bn"
+                      ? "সাইজ নির্বাচন করুন: *"
+                      : "Select Size: *"}
+                  </span>
+                  {selectedSize && (
+                    <span className="text-[11px] font-bold text-emerald-500">
+                      {selectedSize}
+                    </span>
+                  )}
+                </div>
+
                 <div className="flex flex-wrap gap-2">
                   {product.sizes.map((sz) => (
                     <button
                       key={sz}
                       type="button"
-                      onClick={() => setSelectedSize(sz)}
-                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                      onClick={() => {
+                        setSelectedSize(sz);
+                        setSizeError(false);
+                      }}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border cursor-pointer transition ${
                         selectedSize === sz ? t.chipActive : t.chipIdle
                       }`}
                     >
@@ -1162,6 +1193,14 @@ function ProductDetailsContent() {
                     </button>
                   ))}
                 </div>
+
+                {sizeError && (
+                  <p className="text-xs font-semibold text-rose-500">
+                    {isMounted && lang === "bn"
+                      ? "কার্টে যোগ করার আগে একটি সাইজ সিলেক্ট করুন।"
+                      : "Please select a size before adding to cart."}
+                  </p>
+                )}
               </div>
             )}
 

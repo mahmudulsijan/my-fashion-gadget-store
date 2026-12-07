@@ -346,29 +346,8 @@ const DEFAULT_STAFFS: StaffAccountItem[] = [
   },
 ];
 
-const DEFAULT_COUPONS: CouponItem[] = [
-  {
-    id: "cpn-maveron10",
-    code: "MAVERON10",
-    type: "percent",
-    value: 10,
-    minOrderAmount: 999,
-    maxDiscount: 500,
-    active: true,
-    usedCount: 0,
-    description: "10% off on orders above ৳999",
-  },
-  {
-    id: "cpn-welcome100",
-    code: "WELCOME100",
-    type: "fixed",
-    value: 100,
-    minOrderAmount: 1499,
-    active: true,
-    usedCount: 0,
-    description: "Flat ৳100 discount on orders above ৳1,499",
-  },
-];
+const DEFAULT_COUPONS: CouponItem[] = [];
+
 
 const DEFAULT_DELIVERY_SETTINGS: DeliverySettings = {
   insideMymensinghCharge: 70,
@@ -1055,7 +1034,7 @@ export default function AdminPage() {
   >(null);
 
   // Coupon Control State
-  const [coupons, setCoupons] = useState<CouponItem[]>(DEFAULT_COUPONS);
+ const [coupons, setCoupons] = useState<CouponItem[]>(DEFAULT_COUPONS);
   const [couponCodeInput, setCouponCodeInput] = useState("");
   const [couponTypeInput, setCouponTypeInput] = useState<"percent" | "fixed">(
     "percent"
@@ -1099,6 +1078,9 @@ export default function AdminPage() {
   // User Activity Modal State
   const [selectedUserActivity, setSelectedUserActivity] =
     useState<LoggedInUserRecord | null>(null);
+    const [userSearch, setUserSearch] = useState("");
+    const [activitySearch, setActivitySearch] = useState("");
+  const [providerFilter, setProviderFilter] = useState<string>("all");
 
   // Subscriber Mail Composer State
   const [mailRecipients, setMailRecipients] = useState<string[]>([]);
@@ -2099,167 +2081,191 @@ export default function AdminPage() {
     activeSection,
   ]);
 
-  // Coupon CRUD & Storefront Sync Handlers (Synced with MongoDB /api/admin/coupons)
-  const handleCreateCoupon = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanedCode = couponCodeInput
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_-]/g, "");
-    const numericVal = Math.max(1, Number(couponValueInput) || 0);
-    const minOrder = Math.max(0, Number(couponMinOrderInput) || 0);
-    const maxDisc =
-      couponMaxDiscountInput.trim() && Number(couponMaxDiscountInput) > 0
-        ? Number(couponMaxDiscountInput)
-        : undefined;
-    const uLimit =
-      couponUsageLimitInput.trim() && Number(couponUsageLimitInput) > 0
-        ? Number(couponUsageLimitInput)
-        : null;
+ const getAdminAuthHeaders = (): Record<string, string> => {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
 
-    if (!cleanedCode || numericVal <= 0) {
-      showToast("সঠিক কুপন কোড এবং ডিসকাউন্ট ভ্যালু দিন");
+  if (typeof window !== "undefined") {
+    const token =
+      window.localStorage.getItem("adminToken") ||
+      window.localStorage.getItem("admin_token") ||
+      window.sessionStorage.getItem("adminToken") ||
+      window.sessionStorage.getItem("admin_token") ||
+      "";
+
+    if (token.trim()) {
+      headers.Authorization = `Bearer ${token.trim()}`;
+      headers["x-admin-key"] = token.trim();
+    }
+  }
+
+  return headers;
+};
+
+const handleCreateCoupon = async (e: React.FormEvent) => {
+  e.preventDefault();
+  const cleanedCode = couponCodeInput
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, "");
+  const numericVal = Math.max(1, Number(couponValueInput) || 0);
+  const minOrder = Math.max(0, Number(couponMinOrderInput) || 0);
+  const maxDisc =
+    couponMaxDiscountInput.trim() && Number(couponMaxDiscountInput) > 0
+      ? Number(couponMaxDiscountInput)
+      : undefined;
+  const uLimit =
+    couponUsageLimitInput.trim() && Number(couponUsageLimitInput) > 0
+      ? Number(couponUsageLimitInput)
+      : null;
+
+  if (!cleanedCode || numericVal <= 0) {
+    showToast("সঠিক কুপন কোড এবং ডিসকাউন্ট ভ্যালু দিন");
+    return;
+  }
+
+  const finalValue =
+    couponTypeInput === "percent" ? Math.min(90, numericVal) : numericVal;
+  const apiDiscountType =
+    couponTypeInput === "fixed" ? "fixed" : "percentage";
+  const noteText = couponDescInput.trim();
+
+  setSavingCoupon(true);
+  try {
+    const res = await fetch("/api/admin/coupons", {
+      method: "POST",
+      headers: getAdminAuthHeaders(),
+      credentials: "include",
+      body: JSON.stringify({
+        code: cleanedCode,
+        discountType: apiDiscountType,
+        discountValue: finalValue,
+        minOrderAmount: minOrder,
+        maxDiscountAmount: maxDisc,
+        usageLimit: uLimit,
+        expiresAt: couponExpiresAtInput || null,
+        description: noteText || undefined,
+        isActive: true,
+      }),
+    });
+
+    const data = await safeParseJson(res);
+    if (!res.ok || !data.success) {
+      showToast(String(data.message || "কুপন ডাটাবেজে সেভ করা যায়নি"));
       return;
     }
 
-    const finalValue =
-      couponTypeInput === "percent" ? Math.min(90, numericVal) : numericVal;
-    const apiDiscountType =
-      couponTypeInput === "fixed" ? "fixed" : "percentage";
+    const createdRecord =
+      normalizeCouponRecord(data.coupon, 0) || {
+        id: `cpn-${Date.now()}`,
+        code: cleanedCode,
+        type: couponTypeInput,
+        value: finalValue,
+        minOrderAmount: minOrder,
+        maxDiscount: maxDisc,
+        usageLimit: uLimit || undefined,
+        usedCount: 0,
+        expiresAt: couponExpiresAtInput || undefined,
+        active: true,
+        description:
+          noteText ||
+          (couponTypeInput === "percent"
+            ? `${finalValue}% off above ৳${minOrder}`
+            : `৳${finalValue} off above ৳${minOrder}`),
+      };
 
-    setSavingCoupon(true);
-    try {
-      const res = await fetch("/api/admin/coupons", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+    const nextCoupons = [
+      createdRecord,
+      ...coupons.filter((c) => c.code !== cleanedCode),
+    ];
+    setCoupons(nextCoupons);
+    setCouponCodeInput("");
+    setCouponDescInput("");
+    setCouponMaxDiscountInput("");
+    setCouponUsageLimitInput("");
+    setCouponExpiresAtInput("");
+
+    appendActivityLog(
+      "Audit",
+      `Created & synced coupon "${cleanedCode}" (${
+        createdRecord.type === "percent"
+          ? `${createdRecord.value}%`
+          : `৳${createdRecord.value}`
+      })`
+    );
+    await broadcastStorefrontSync(deliverySettings, nextCoupons, true);
+  } catch (err) {
+    console.error("Create coupon error:", err);
+    showToast("কুপন সেভ করতে সমস্যা হয়েছে");
+  } finally {
+    setSavingCoupon(false);
+  }
+};
+
+ const handleToggleCouponActive = async (id: string) => {
+  const target = coupons.find((c) => c.id === id);
+  if (!target) return;
+  const nextActive = !target.active;
+
+  try {
+    const res = await fetch("/api/admin/coupons", {
+      method: "PATCH",
+      headers: getAdminAuthHeaders(),
+      credentials: "include",
+      body: JSON.stringify({ id, isActive: nextActive }),
+    });
+    const data = await safeParseJson(res);
+    if (!res.ok || !data.success) {
+      showToast(String(data.message || "কুপন স্ট্যাটাস আপডেট হয়নি"));
+      return;
+    }
+
+    const nextCoupons = coupons.map((c) =>
+      c.id === id ? { ...c, active: nextActive } : c
+    );
+    setCoupons(nextCoupons);
+    appendActivityLog(
+      "Audit",
+      `Coupon "${target.code}" ${
+        nextActive ? "activated" : "paused"
+      } & synced`
+    );
+    await broadcastStorefrontSync(deliverySettings, nextCoupons, true);
+  } catch (err) {
+    console.error("Toggle coupon error:", err);
+    showToast("কুপন স্ট্যাটাস আপডেট করতে সমস্যা হয়েছে");
+  }
+};
+
+ const handleDeleteCoupon = async (id: string) => {
+  const target = coupons.find((c) => c.id === id);
+  if (!target) return;
+
+  try {
+    const res = await fetch(
+      `/api/admin/coupons?id=${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        headers: getAdminAuthHeaders(),
         credentials: "include",
-        body: JSON.stringify({
-          code: cleanedCode,
-          discountType: apiDiscountType,
-          discountValue: finalValue,
-          minOrderAmount: minOrder,
-          maxDiscountAmount: maxDisc,
-          usageLimit: uLimit,
-          expiresAt: couponExpiresAtInput || null,
-          isActive: true,
-        }),
-      });
-
-      const data = await safeParseJson(res);
-      if (!res.ok || !data.success) {
-        showToast(String(data.message || "কুপন ডাটাবেজে সেভ করা যায়নি"));
-        return;
       }
-
-      const createdRecord =
-        normalizeCouponRecord(data.coupon, 0) || {
-          id: `cpn-${Date.now()}`,
-          code: cleanedCode,
-          type: couponTypeInput,
-          value: finalValue,
-          minOrderAmount: minOrder,
-          maxDiscount: maxDisc,
-          usageLimit: uLimit || undefined,
-          usedCount: 0,
-          expiresAt: couponExpiresAtInput || undefined,
-          active: true,
-          description:
-            couponDescInput.trim() ||
-            (couponTypeInput === "percent"
-              ? `${finalValue}% off above ৳${minOrder}`
-              : `৳${finalValue} off above ৳${minOrder}`),
-        };
-
-      const nextCoupons = [
-        createdRecord,
-        ...coupons.filter((c) => c.code !== cleanedCode),
-      ];
-      setCoupons(nextCoupons);
-      setCouponCodeInput("");
-      setCouponDescInput("");
-      setCouponMaxDiscountInput("");
-      setCouponUsageLimitInput("");
-      setCouponExpiresAtInput("");
-
-      appendActivityLog(
-        "Audit",
-        `Created & synced coupon "${cleanedCode}" (${
-          createdRecord.type === "percent"
-            ? `${createdRecord.value}%`
-            : `৳${createdRecord.value}`
-        })`
-      );
-      await broadcastStorefrontSync(deliverySettings, nextCoupons, true);
-    } catch (err) {
-      console.error("Create coupon error:", err);
-      showToast("কুপন সেভ করতে সমস্যা হয়েছে");
-    } finally {
-      setSavingCoupon(false);
+    );
+    const data = await safeParseJson(res);
+    if (!res.ok || !data.success) {
+      showToast(String(data.message || "কুপন ডিলিট হয়নি"));
+      return;
     }
-  };
 
-  const handleToggleCouponActive = async (id: string) => {
-    const target = coupons.find((c) => c.id === id);
-    if (!target) return;
-    const nextActive = !target.active;
-
-    try {
-      const res = await fetch("/api/admin/coupons", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ id, isActive: nextActive }),
-      });
-      const data = await safeParseJson(res);
-      if (!res.ok || !data.success) {
-        showToast(String(data.message || "কুপন স্ট্যাটাস আপডেট হয়নি"));
-        return;
-      }
-
-      const nextCoupons = coupons.map((c) =>
-        c.id === id ? { ...c, active: nextActive } : c
-      );
-      setCoupons(nextCoupons);
-      appendActivityLog(
-        "Audit",
-        `Coupon "${target.code}" ${
-          nextActive ? "activated" : "paused"
-        } & synced`
-      );
-      await broadcastStorefrontSync(deliverySettings, nextCoupons, true);
-    } catch (err) {
-      console.error("Toggle coupon error:", err);
-      showToast("কুপন স্ট্যাটাস আপডেট করতে সমস্যা হয়েছে");
-    }
-  };
-
-  const handleDeleteCoupon = async (id: string) => {
-    const target = coupons.find((c) => c.id === id);
-    if (!target) return;
-
-    try {
-      const res = await fetch(
-        `/api/admin/coupons?id=${encodeURIComponent(id)}`,
-        {
-          method: "DELETE",
-          credentials: "include",
-        }
-      );
-      const data = await safeParseJson(res);
-      if (!res.ok || !data.success) {
-        showToast(String(data.message || "কুপন ডিলিট হয়নি"));
-        return;
-      }
-
-      const nextCoupons = coupons.filter((c) => c.id !== id);
-      setCoupons(nextCoupons);
-      appendActivityLog("Audit", `Deleted coupon "${target.code}" & synced`);
-      await broadcastStorefrontSync(deliverySettings, nextCoupons, true);
-    } catch (err) {
-      console.error("Delete coupon error:", err);
-      showToast("কুপন ডিলিট করতে সমস্যা হয়েছে");
-    }
-  };
+    const nextCoupons = coupons.filter((c) => c.id !== id);
+    setCoupons(nextCoupons);
+    appendActivityLog("Audit", `Deleted coupon "${target.code}" & synced`);
+    await broadcastStorefrontSync(deliverySettings, nextCoupons, true);
+  } catch (err) {
+    console.error("Delete coupon error:", err);
+    showToast("কুপন ডিলিট করতে সমস্যা হয়েছে");
+  }
+};
 
   const handleManualStorefrontSync = async () => {
     setSyncingStorefront(true);
@@ -5078,7 +5084,7 @@ const handleToggleStaffPermission = async (
       )}
 
       <div className="flex-1 flex min-w-0">
-        {/* Desktop Sidebar */}
+       {/* Desktop Sidebar */}
         <aside
           className={`hidden lg:flex w-64 shrink-0 flex-col justify-between p-4 border-r ${ui.sidebarBg}`}
         >
@@ -5095,19 +5101,19 @@ const handleToggleStaffPermission = async (
                 />
                 <div className="min-w-0">
                   <p
-                    className={`text-[10px] font-semibold uppercase tracking-[0.16em] ${ui.textMuted}`}
+                    className={`text-[10px] font-semibold uppercase tracking-[0.14em] truncate ${ui.textMuted}`}
                   >
-                    {BRAND_TAGLINE}
+                    {adminRole === "admin" ? "Store Operations" : "Staff Portal"}
                   </p>
                   <h2
-                    className={`text-lg font-bold tracking-wider leading-tight ${ui.textPrimary}`}
+                    className={`text-base font-bold tracking-wide leading-tight truncate ${ui.textPrimary}`}
                   >
                     {deliverySettings.storeName || BRAND_NAME}
                   </h2>
                 </div>
               </div>
               <span
-                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${
+                className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md border shrink-0 ${
                   adminRole === "admin"
                     ? isDay
                       ? "bg-emerald-50 text-emerald-700 border-emerald-200"
@@ -5121,13 +5127,13 @@ const handleToggleStaffPermission = async (
 
             {navItems.length === 0 ? (
               <div
-                className={`p-3.5 rounded-2xl border text-xs space-y-1 ${ui.subCardBg}`}
+                className={`p-3.5 rounded-xl border text-xs space-y-1 ${ui.subCardBg}`}
               >
-                <p className={`font-bold ${ui.textPrimary}`}>
+                <p className={`font-semibold ${ui.textPrimary}`}>
                   No Section Access
                 </p>
                 <p className={ui.textMuted}>
-                  অ্যাডমিন এখনো আপনার জন্য কোনো সেকশন অ্যাক্সেস অন করেননি।
+                  No sections are enabled for this staff account yet.
                 </p>
               </div>
             ) : (
@@ -5139,17 +5145,17 @@ const handleToggleStaffPermission = async (
                       key={item.key}
                       type="button"
                       onClick={() => handleSelectSection(item.key)}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm cursor-pointer ${
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition-colors cursor-pointer ${
                         isActive ? ui.navActive : ui.navIdle
                       }`}
                     >
-                      <span className="flex items-center gap-2.5">
+                      <span className="flex items-center gap-2.5 min-w-0 truncate">
                         {item.icon}
-                        {item.label}
+                        <span className="truncate">{item.label}</span>
                       </span>
                       {typeof item.badge === "number" && (
                         <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                          className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border shrink-0 ${
                             isActive
                               ? isDay
                                 ? "bg-slate-800 text-white border-slate-700"
@@ -5167,46 +5173,55 @@ const handleToggleStaffPermission = async (
             )}
           </div>
 
-          <div className={`space-y-2 pt-4 border-t ${ui.divider}`}>
+          <div className={`space-y-1.5 pt-4 border-t ${ui.divider}`}>
             <Link
               href="/"
               className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium ${ui.navIdle}`}
             >
               <span>Open Live Store</span>
-              <ExternalLink className="w-3.5 h-3.5" />
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
             </Link>
 
             <button
               type="button"
               onClick={handleLogout}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
                 isDay
                   ? "text-rose-700 hover:bg-rose-50"
                   : "text-rose-400 hover:bg-rose-950/50"
               }`}
             >
-              <LogOut className="w-4 h-4" />
-              Logout ({adminActorName})
+              <span className="flex items-center gap-2 min-w-0 truncate">
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Logout</span>
+              </span>
+              <span className={`text-[11px] font-normal truncate ${ui.textMuted}`}>
+                {adminActorName}
+              </span>
             </button>
           </div>
         </aside>
 
-        {/* Mobile Drawer Sidebar */}
+       {/* Mobile Drawer Sidebar */}
         {mobileSidebarOpen && (
-          <div className="lg:hidden fixed inset-0 z-50 flex bg-black/60">
+          <div
+            onClick={() => setMobileSidebarOpen(false)}
+            className="lg:hidden fixed inset-0 z-50 flex bg-black/60"
+          >
             <aside
+              onClick={(e) => e.stopPropagation()}
               className={`w-64 h-full p-4 flex flex-col justify-between overflow-y-auto border-r ${ui.sidebarBg}`}
             >
               <div className="space-y-5">
-                <div className="flex items-center justify-between px-1">
-                  <div>
+                <div className="flex items-center justify-between gap-2 px-1 pt-1">
+                  <div className="min-w-0">
                     <p
-                      className={`text-[10px] font-semibold uppercase tracking-wider ${ui.textMuted}`}
+                      className={`text-[10px] font-semibold uppercase tracking-[0.14em] truncate ${ui.textMuted}`}
                     >
-                      Admin ({adminRole})
+                      {adminRole === "admin" ? "Store Operations" : "Staff Portal"}
                     </p>
                     <h2
-                      className={`text-base font-bold tracking-wider ${ui.textPrimary}`}
+                      className={`text-base font-bold tracking-wide truncate ${ui.textPrimary}`}
                     >
                       {deliverySettings.storeName || BRAND_NAME}
                     </h2>
@@ -5214,69 +5229,99 @@ const handleToggleStaffPermission = async (
                   <button
                     type="button"
                     onClick={() => setMobileSidebarOpen(false)}
-                    className={`p-1.5 rounded-lg cursor-pointer ${ui.navIdle}`}
+                    aria-label="Close menu"
+                    className={`p-1.5 rounded-lg cursor-pointer shrink-0 ${ui.navIdle}`}
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <nav className="space-y-1">
-                  {navItems.map((item) => {
-                    const isActive = activeSection === item.key;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => {
-                          handleSelectSection(item.key);
-                          setMobileSidebarOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm cursor-pointer ${
-                          isActive ? ui.navActive : ui.navIdle
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          {item.icon}
-                          {item.label}
-                        </span>
-                        {typeof item.badge === "number" && (
-                          <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ui.mutedInputBg}`}
-                          >
-                            {item.badge}
+                {navItems.length === 0 ? (
+                  <div
+                    className={`p-3.5 rounded-xl border text-xs space-y-1 ${ui.subCardBg}`}
+                  >
+                    <p className={`font-semibold ${ui.textPrimary}`}>
+                      No Section Access
+                    </p>
+                    <p className={ui.textMuted}>
+                      No sections are enabled for this staff account yet.
+                    </p>
+                  </div>
+                ) : (
+                  <nav className="space-y-1">
+                    {navItems.map((item) => {
+                      const isActive = activeSection === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            handleSelectSection(item.key);
+                            setMobileSidebarOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm transition-colors cursor-pointer ${
+                            isActive ? ui.navActive : ui.navIdle
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0 truncate">
+                            {item.icon}
+                            <span className="truncate">{item.label}</span>
                           </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </nav>
+                          {typeof item.badge === "number" && (
+                            <span
+                              className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border shrink-0 ${
+                                isActive
+                                  ? isDay
+                                    ? "bg-slate-800 text-white border-slate-700"
+                                    : "bg-zinc-900 text-zinc-100 border-zinc-700"
+                                  : ui.mutedInputBg
+                              }`}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                )}
               </div>
 
-              <div className={`space-y-2 pt-3 border-t ${ui.divider}`}>
+              <div className={`space-y-1.5 pt-3 border-t ${ui.divider}`}>
                 <Link
                   href="/"
-                  className={`block px-3 py-2 rounded-xl text-xs font-medium ${ui.navIdle}`}
+                  onClick={() => setMobileSidebarOpen(false)}
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium ${ui.navIdle}`}
                 >
-                  Open Live Store →
+                  <span>Open Live Store</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 </Link>
                 <button
                   type="button"
-                  onClick={handleLogout}
-                  className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    void handleLogout();
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
                     isDay
                       ? "text-rose-700 hover:bg-rose-50"
                       : "text-rose-400 hover:bg-rose-950/50"
                   }`}
                 >
-                  <LogOut className="w-4 h-4" />
-                  Logout
+                  <span className="flex items-center gap-2 min-w-0 truncate">
+                    <LogOut className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Logout</span>
+                  </span>
+                  <span className={`text-[11px] font-normal truncate ${ui.textMuted}`}>
+                    {adminActorName}
+                  </span>
                 </button>
               </div>
             </aside>
           </div>
         )}
 
-        {/* Main Column */}
+{/* Main Column */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Top Header */}
           <header
@@ -5296,13 +5341,13 @@ const handleToggleStaffPermission = async (
                   className={`text-base sm:text-lg font-bold capitalize truncate ${ui.textPrimary}`}
                 >
                   {activeSection === "staffs"
-                    ? "Staffs Activity & Access"
+                    ? "Staff Activity & Access"
                     : activeSection === "coupons"
-                    ? "Coupons & Storefront Sync"
+                    ? "Coupons & Store Sync"
                     : activeSection}
                 </h1>
                 <span
-                  className={`hidden sm:inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full border uppercase ${ui.secondaryBtn}`}
+                  className={`hidden sm:inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md border uppercase ${ui.secondaryBtn}`}
                 >
                   {adminRole}
                 </span>
@@ -5311,7 +5356,7 @@ const handleToggleStaffPermission = async (
 
             <div className="flex items-center gap-2">
               <div
-                className={`hidden sm:flex items-center border rounded-xl px-3 py-1.5 w-48 md:w-60 ${ui.mutedInputBg}`}
+                className={`hidden sm:flex items-center border rounded-xl px-3 py-1.5 w-48 md:w-64 ${ui.mutedInputBg}`}
               >
                 <Search className={`w-4 h-4 mr-2 shrink-0 ${ui.textMuted}`} />
                 <input
@@ -5319,12 +5364,17 @@ const handleToggleStaffPermission = async (
                   placeholder="Search orders, TrxID, users..."
                   value={globalSearch}
                   onChange={(e) => setGlobalSearch(e.target.value)}
-                  className={`bg-transparent text-xs sm:text-sm outline-none w-full ${ui.textPrimary} placeholder:${ui.textMuted}`}
+                  className={`bg-transparent text-xs sm:text-sm outline-none w-full ${ui.textPrimary} ${
+                    isDay
+                      ? "placeholder:text-slate-400"
+                      : "placeholder:text-zinc-500"
+                  }`}
                 />
                 {globalSearch && (
                   <button
                     type="button"
                     onClick={() => setGlobalSearch("")}
+                    aria-label="Clear search"
                     className={`cursor-pointer ${ui.textMuted} hover:opacity-80`}
                   >
                     <X className="w-3.5 h-3.5" />
@@ -5336,7 +5386,7 @@ const handleToggleStaffPermission = async (
                 type="button"
                 onClick={() => void handleManualStorefrontSync()}
                 disabled={syncingStorefront}
-                title="Sync coupons, pricing & settings to main storefront"
+                title="Sync coupons, pricing and delivery settings to storefront"
                 className={`hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer disabled:opacity-50 ${ui.secondaryBtn}`}
               >
                 <Radio
@@ -5369,7 +5419,8 @@ const handleToggleStaffPermission = async (
               <button
                 type="button"
                 onClick={() => void fetchDashboardData()}
-                title="Refresh data"
+                title="Refresh dashboard data"
+                aria-label="Refresh dashboard data"
                 className={`p-2 rounded-xl border cursor-pointer ${ui.secondaryBtn}`}
               >
                 <RefreshCw
@@ -5379,9 +5430,10 @@ const handleToggleStaffPermission = async (
 
               <Link
                 href="/"
-                className={`inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs ${ui.primaryBtn}`}
+                className={`inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold ${ui.primaryBtn}`}
               >
-                Store <ExternalLink className="w-3.5 h-3.5" />
+                <span>Store</span>
+                <ExternalLink className="w-3.5 h-3.5" />
               </Link>
             </div>
           </header>
@@ -5390,7 +5442,7 @@ const handleToggleStaffPermission = async (
           <main className="flex-1 p-4 sm:p-6 space-y-6 max-w-7xl w-full mx-auto">
             {adminRole === "staff" && navItems.length === 0 ? (
               <div
-                className={`p-8 rounded-3xl border text-center space-y-3 ${ui.cardBg}`}
+                className={`p-8 rounded-2xl border text-center space-y-3 ${ui.cardBg}`}
               >
                 <ShieldCheck className="w-10 h-10 mx-auto text-amber-400" />
                 <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
@@ -5399,7 +5451,8 @@ const handleToggleStaffPermission = async (
                 <p
                   className={`text-xs sm:text-sm max-w-md mx-auto ${ui.textMuted}`}
                 >
-                  আপনার স্টাফ অ্যাকাউন্টে এখনো কোনো সেকশনের পারমিশন অন করা হয়নি। Store Owner / Admin-কে আপনার প্রয়োজনীয় সেকশন অ্যাক্সেস অন করতে বলুন।
+                  Your staff account does not have section access enabled yet.
+                  Ask the store owner or admin to assign your permissions.
                 </p>
               </div>
             ) : (
@@ -5408,53 +5461,53 @@ const handleToggleStaffPermission = async (
                 <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
                   <div className={`p-4 sm:p-5 rounded-2xl border ${ui.cardBg}`}>
                     <p className={`text-xs font-medium ${ui.textMuted}`}>
-                      Today&apos;s Orders &amp; Revenue
+                      Total Revenue
                     </p>
                     <p
-                      className={`text-xl sm:text-2xl font-bold mt-1 ${ui.textPrimary}`}
+                      className={`text-xl sm:text-2xl font-bold mt-1 tabular-nums ${ui.textPrimary}`}
                     >
-                      ৳{salesReport.dailyRevenue.toLocaleString()}{" "}
-                      <span className={`text-xs font-semibold ${ui.textMuted}`}>
-                        ({salesReport.dailyCount})
-                      </span>
+                      ৳{stats.revenue.toLocaleString()}
                     </p>
                     <p
-                      className={`text-[11px] font-medium mt-1 ${
+                      className={`text-[11px] font-medium mt-1 tabular-nums ${
                         isDay ? "text-emerald-700" : "text-emerald-400"
                       }`}
                     >
-                      Total: ৳{stats.revenue.toLocaleString()} • Month: ৳
+                      Today: ৳{salesReport.dailyRevenue.toLocaleString()} (
+                      {salesReport.dailyCount}) • Month: ৳
                       {salesReport.monthlyRevenue.toLocaleString()}
                     </p>
                   </div>
 
                   <div className={`p-4 sm:p-5 rounded-2xl border ${ui.cardBg}`}>
                     <p className={`text-xs font-medium ${ui.textMuted}`}>
-                      Pending / Courier Dispatch
+                      Pending Orders
                     </p>
                     <p
-                      className={`text-xl sm:text-2xl font-bold mt-1 ${ui.textPrimary}`}
-                    >
-                      {stats.pendingCount}{" "}
-                      <span className={`text-xs font-semibold ${ui.textMuted}`}>
-                        / {stats.dispatchedCount} shipped
-                      </span>
-                    </p>
-                    <p
-                      className={`text-[11px] font-medium mt-1 ${
-                        isDay ? "text-amber-700" : "text-amber-400"
+                      className={`text-xl sm:text-2xl font-bold mt-1 tabular-nums ${
+                        stats.pendingCount > 0
+                          ? isDay
+                            ? "text-amber-700"
+                            : "text-amber-400"
+                          : ui.textPrimary
                       }`}
                     >
-                      {stats.deliveredCount} delivered
+                      {stats.pendingCount}
+                    </p>
+                    <p
+                      className={`text-[11px] font-medium mt-1 tabular-nums ${ui.textMuted}`}
+                    >
+                      Shipped: {stats.dispatchedCount} • Delivered:{" "}
+                      {stats.deliveredCount}
                     </p>
                   </div>
 
                   <div className={`p-4 sm:p-5 rounded-2xl border ${ui.cardBg}`}>
                     <p className={`text-xs font-medium ${ui.textMuted}`}>
-                      Active Coupons &amp; Low Stock
+                      Low Stock Items
                     </p>
                     <p
-                      className={`text-xl sm:text-2xl font-bold mt-1 ${
+                      className={`text-xl sm:text-2xl font-bold mt-1 tabular-nums ${
                         stats.lowStockCount > 0
                           ? isDay
                             ? "text-rose-700"
@@ -5462,63 +5515,63 @@ const handleToggleStaffPermission = async (
                           : ui.textPrimary
                       }`}
                     >
-                      {stats.activeCouponsCount} coupons{" "}
-                      <span className={`text-xs font-semibold ${ui.textMuted}`}>
-                        • {stats.lowStockCount} low stock
-                      </span>
+                      {stats.lowStockCount}
                     </p>
-                    <p className={`text-[11px] font-medium mt-1 ${ui.textMuted}`}>
-                      Sync v{deliverySettings.syncVersion || 1} •{" "}
-                      {products.length} items
+                    <p
+                      className={`text-[11px] font-medium mt-1 tabular-nums ${ui.textMuted}`}
+                    >
+                      {stats.activeCouponsCount} active coupons •{" "}
+                      {products.length} products
                     </p>
                   </div>
 
                   <div className={`p-4 sm:p-5 rounded-2xl border ${ui.cardBg}`}>
                     <p className={`text-xs font-medium ${ui.textMuted}`}>
-                      Monthly Revenue &amp; Users
+                      Monthly Revenue
                     </p>
                     <p
-                      className={`text-xl sm:text-2xl font-bold mt-1 ${
+                      className={`text-xl sm:text-2xl font-bold mt-1 tabular-nums ${
                         isDay ? "text-emerald-700" : "text-emerald-400"
                       }`}
                     >
                       ৳{salesReport.monthlyRevenue.toLocaleString()}
                     </p>
-                    <p className={`text-[11px] font-medium mt-1 ${ui.textMuted}`}>
+                    <p
+                      className={`text-[11px] font-medium mt-1 tabular-nums ${ui.textMuted}`}
+                    >
                       {loggedInUsers.length} users • {subscribers.length}{" "}
                       subscribers
                     </p>
                   </div>
                 </div>
 
-                {/* OVERVIEW SECTION */}
+{/* OVERVIEW SECTION */}
                 {activeSection === "overview" && (
-                  <div className="space-y-6">
+                  <div className="space-y-5">
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                      {/* Last 7 Active Orders Bar Chart */}
                       <div
                         className={`lg:col-span-7 p-5 rounded-2xl border space-y-4 ${ui.cardBg}`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div>
-                            <p
-                              className={`text-xs font-semibold uppercase tracking-wider ${ui.textMuted}`}
-                            >
-                              Sales Snapshot
-                            </p>
                             <h2
-                              className={`text-base sm:text-lg font-bold flex items-center gap-1.5 ${ui.textPrimary}`}
+                              className={`text-base font-bold flex items-center gap-1.5 ${ui.textPrimary}`}
                             >
                               <TrendingUp className="w-4 h-4" />
                               Recent Active Orders Value
                             </h2>
+                            <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                              Last 7 valid orders excluding cancelled &amp; returned
+                            </p>
                           </div>
                           {hasPermission("sales") && (
                             <button
                               type="button"
                               onClick={() => handleSelectSection("sales")}
-                              className={`text-xs font-semibold border px-3 py-1 rounded-full cursor-pointer ${ui.secondaryBtn}`}
+                              className={`text-xs font-semibold border px-3 py-1.5 rounded-xl cursor-pointer ${ui.secondaryBtn}`}
                             >
-                              Full Sales Report →
+                              Sales Report
                             </button>
                           )}
                         </div>
@@ -5527,7 +5580,7 @@ const handleToggleStaffPermission = async (
                           <p
                             className={`text-xs py-10 text-center ${ui.textMuted}`}
                           >
-                            এখনো কোনো সক্রিয় অর্ডার ডাটা নেই।
+                            No active order data available yet.
                           </p>
                         ) : (
                           <div
@@ -5544,16 +5597,16 @@ const handleToggleStaffPermission = async (
                                   className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end"
                                 >
                                   <span
-                                    className={`text-[10px] font-semibold ${ui.textSecondary}`}
+                                    className={`text-[10px] font-semibold tabular-nums ${ui.textSecondary}`}
                                   >
-                                    ৳{pt.amount}
+                                    ৳{pt.amount.toLocaleString()}
                                   </span>
                                   <div
                                     style={{ height: `${heightPct}%` }}
-                                    className={`w-full max-w-[38px] rounded-t-xl ${ui.barFill}`}
+                                    className={`w-full max-w-[34px] rounded-t-md ${ui.barFill}`}
                                   />
                                   <span
-                                    className={`text-[11px] font-medium ${ui.textMuted}`}
+                                    className={`text-[11px] font-medium tabular-nums ${ui.textMuted}`}
                                   >
                                     {pt.label}
                                   </span>
@@ -5564,35 +5617,34 @@ const handleToggleStaffPermission = async (
                         )}
                       </div>
 
+                      {/* Category Distribution */}
                       <div
                         className={`lg:col-span-5 p-5 rounded-2xl border flex flex-col justify-between space-y-4 ${ui.cardBg}`}
                       >
                         <div>
-                          <p
-                            className={`text-xs font-semibold uppercase tracking-wider ${ui.textMuted}`}
-                          >
-                            Catalog Mix (7 Categories)
-                          </p>
                           <h2
-                            className={`text-base sm:text-lg font-bold mt-0.5 ${ui.textPrimary}`}
+                            className={`text-base font-bold ${ui.textPrimary}`}
                           >
                             Products by Category
                           </h2>
+                          <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+                            7 store categories • {products.length} total items
+                          </p>
                         </div>
 
                         <div className="space-y-2.5">
                           {stats.categoryCounts.map((cat) => (
                             <div key={cat.label}>
-                              <div className="flex justify-between text-xs font-semibold mb-1">
+                              <div className="flex justify-between text-xs font-medium mb-1 tabular-nums">
                                 <span className={ui.textSecondary}>
                                   {cat.label}
                                 </span>
                                 <span className={ui.textMuted}>
-                                  {cat.count} items
+                                  {cat.count}
                                 </span>
                               </div>
                               <div
-                                className={`w-full h-2 rounded-full overflow-hidden ${ui.barTrack}`}
+                                className={`w-full h-1.5 rounded-full overflow-hidden ${ui.barTrack}`}
                               >
                                 <div
                                   style={{
@@ -5612,94 +5664,197 @@ const handleToggleStaffPermission = async (
                         </div>
 
                         <div
-                          className={`pt-2 border-t flex items-center justify-between text-xs ${ui.divider}`}
+                          className={`pt-2.5 border-t flex items-center justify-between text-xs ${ui.divider}`}
                         >
                           <span className={ui.textMuted}>
-                            Auto-stock on Confirm/Deliver:
+                            Auto-deduct stock on order
                           </span>
-                          <span
-                            className={`font-semibold ${
-                              autoDeductStock
-                                ? isDay
-                                  ? "text-emerald-700"
-                                  : "text-emerald-400"
-                                : ui.textMuted
-                            }`}
-                          >
+                          <span className={`font-semibold ${ui.textSecondary}`}>
                             {autoDeductStock ? "Enabled" : "Off"}
                           </span>
                         </div>
                       </div>
                     </div>
 
-                    {/* Live Activity Timeline Preview on Overview */}
-                    {hasPermission("activity") && (
+                    {/* Needs Attention: Pending Orders & Low Stock */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                       <div
-                        className={`p-5 rounded-2xl border space-y-4 ${ui.cardBg}`}
+                        className={`p-5 rounded-2xl border space-y-3 ${ui.cardBg}`}
                       >
                         <div className="flex items-center justify-between">
                           <h2
-                            className={`text-base sm:text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                            className={`text-sm sm:text-base font-bold flex items-center gap-2 ${ui.textPrimary}`}
                           >
-                            <Clock className="w-4 h-4" />
-                            Recent Activity Timeline (Login, Checkout, Order,
-                            Review)
+                            <Clock className="w-4 h-4 text-amber-400" />
+                            Pending Orders Queue (
+                            {
+                              orders.filter(
+                                (o) => (o.status || "Pending") === "Pending"
+                              ).length
+                            }
+                            )
                           </h2>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectSection("activity")}
-                            className={`text-xs font-semibold hover:underline cursor-pointer ${ui.textSecondary}`}
-                          >
-                            Full Timeline →
-                          </button>
+                          {hasPermission("orders") && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectSection("orders")}
+                              className={`text-xs font-semibold hover:underline cursor-pointer ${ui.textSecondary}`}
+                            >
+                              Orders →
+                            </button>
+                          )}
                         </div>
 
-                        {activityLogs.length === 0 ? (
+                        {orders.filter(
+                          (o) => (o.status || "Pending") === "Pending"
+                        ).length === 0 ? (
                           <p
-                            className={`text-sm py-4 text-center ${ui.textMuted}`}
+                            className={`text-xs py-4 text-center ${ui.textMuted}`}
                           >
-                            কোনো সাম্প্রতিক অ্যাক্টিভিটি লগ নেই।
+                            No pending orders right now.
                           </p>
                         ) : (
                           <div className={`divide-y ${ui.divider}`}>
-                            {activityLogs.slice(0, 5).map((act) => (
-                              <div
-                                key={act.id}
-                                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span
-                                    className={`font-bold px-2 py-0.5 rounded-full border shrink-0 ${ui.secondaryBtn}`}
-                                  >
-                                    {act.type}
-                                  </span>
-                                  <span
-                                    className={`font-semibold truncate ${ui.textPrimary}`}
-                                  >
-                                    {act.actor}
-                                  </span>
-                                  <span className={`truncate ${ui.textMuted}`}>
-                                    — {act.detail}
-                                  </span>
-                                </div>
-                                <span
-                                  className={`font-mono shrink-0 ${ui.textMuted}`}
+                            {orders
+                              .filter(
+                                (o) => (o.status || "Pending") === "Pending"
+                              )
+                              .slice(0, 4)
+                              .map((pOrd) => (
+                                <div
+                                  key={pOrd._id}
+                                  className="py-2.5 flex items-center justify-between gap-2 text-xs"
                                 >
-                                  {formatDateTimeBD(act.timestamp)}
-                                </span>
-                              </div>
-                            ))}
+                                  <div className="min-w-0">
+                                    <p
+                                      className={`font-semibold truncate ${ui.textPrimary}`}
+                                    >
+                                      #{pOrd._id.slice(-6)} •{" "}
+                                      {pOrd.customerName}
+                                    </p>
+                                    <p
+                                      className={`font-mono truncate ${ui.textMuted}`}
+                                    >
+                                      {pOrd.phone}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-2.5 shrink-0">
+                                    <span
+                                      className={`font-bold tabular-nums ${ui.textPrimary}`}
+                                    >
+                                      ৳
+                                      {Number(
+                                        pOrd.totalAmount
+                                      ).toLocaleString()}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedOrder(pOrd)}
+                                      className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                                    >
+                                      Review
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
                           </div>
                         )}
                       </div>
-                    )}
 
+                      <div
+                        className={`p-5 rounded-2xl border space-y-3 ${ui.cardBg}`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <h2
+                            className={`text-sm sm:text-base font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                          >
+                            <AlertCircle className="w-4 h-4 text-rose-400" />
+                            Low Stock Products (
+                            {
+                              products.filter(
+                                (p) =>
+                                  typeof p.stock === "number" && p.stock <= 3
+                              ).length
+                            }
+                            )
+                          </h2>
+                          {hasPermission("products") && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectSection("products")}
+                              className={`text-xs font-semibold hover:underline cursor-pointer ${ui.textSecondary}`}
+                            >
+                              Inventory →
+                            </button>
+                          )}
+                        </div>
+
+                        {products.filter(
+                          (p) => typeof p.stock === "number" && p.stock <= 3
+                        ).length === 0 ? (
+                          <p
+                            className={`text-xs py-4 text-center ${ui.textMuted}`}
+                          >
+                            All products have sufficient stock.
+                          </p>
+                        ) : (
+                          <div className={`divide-y ${ui.divider}`}>
+                            {products
+                              .filter(
+                                (p) =>
+                                  typeof p.stock === "number" && p.stock <= 3
+                              )
+                              .slice(0, 4)
+                              .map((lowProd) => (
+                                <div
+                                  key={lowProd._id}
+                                  className="py-2.5 flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <p
+                                      className={`font-semibold truncate ${ui.textPrimary}`}
+                                    >
+                                      {lowProd.name}
+                                    </p>
+                                    <p className={ui.textMuted}>
+                                      {normalizeSubCategoryLabel(
+                                        lowProd.subCategory,
+                                        lowProd.category
+                                      )}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full border font-bold tabular-nums ${
+                                        isDay
+                                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                                          : "bg-rose-950/70 text-rose-300 border-rose-800/60"
+                                      }`}
+                                    >
+                                      {lowProd.stock ?? 0} left
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(lowProd)}
+                                      className={`px-2.5 py-1 rounded-lg border font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                                    >
+                                      Restock
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Recent Orders */}
                     <div
                       className={`p-5 rounded-2xl border space-y-4 ${ui.cardBg}`}
                     >
                       <div className="flex items-center justify-between">
                         <h2
-                          className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}
+                          className={`text-base font-bold ${ui.textPrimary}`}
                         >
                           Recent Orders
                         </h2>
@@ -5718,7 +5873,7 @@ const handleToggleStaffPermission = async (
                         <p
                           className={`text-sm py-4 text-center ${ui.textMuted}`}
                         >
-                          কোনো অর্ডার নেই।
+                          No orders found.
                         </p>
                       ) : (
                         <div className={`divide-y ${ui.divider}`}>
@@ -5765,7 +5920,7 @@ const handleToggleStaffPermission = async (
                                         {pay.trxId ? ` • ${pay.trxId}` : ""} •{" "}
                                         {ord.paymentVerified
                                           ? "Verified"
-                                          : "Pending"}
+                                          : "Unverified"}
                                       </span>
                                     )}
                                   </div>
@@ -5773,7 +5928,7 @@ const handleToggleStaffPermission = async (
 
                                 <div className="flex items-center gap-3 shrink-0">
                                   <span
-                                    className={`text-sm font-bold ${ui.textPrimary}`}
+                                    className={`text-sm font-bold tabular-nums ${ui.textPrimary}`}
                                   >
                                     ৳{Number(ord.totalAmount).toLocaleString()}
                                   </span>
@@ -5794,13 +5949,15 @@ const handleToggleStaffPermission = async (
                   </div>
                 )}
 
-                {/* SALES SECTION + PRODUCT-WISE SALES ANALYTICS */}
+               {/* SALES SECTION + PRODUCT-WISE SALES ANALYTICS */}
                 {activeSection === "sales" && (
                   <div className="space-y-6">
+                    {/* Period Selector Cards */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      <div
+                      <button
+                        type="button"
                         onClick={() => setSalesPeriodTab("daily")}
-                        className={`p-5 rounded-2xl border cursor-pointer ${
+                        className={`text-left p-5 rounded-2xl border cursor-pointer transition-all ${
                           ui.cardBg
                         } ${
                           salesPeriodTab === "daily"
@@ -5810,14 +5967,14 @@ const handleToggleStaffPermission = async (
                             : ""
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span
                             className={`text-xs font-semibold uppercase tracking-wider ${ui.textMuted}`}
                           >
-                            Daily Sales (আজকের বিক্রি)
+                            Daily Sales
                           </span>
                           <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                            className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border ${
                               isDay
                                 ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                                 : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
@@ -5827,21 +5984,24 @@ const handleToggleStaffPermission = async (
                           </span>
                         </div>
                         <p
-                          className={`text-2xl sm:text-3xl font-bold mt-2 ${ui.textPrimary}`}
+                          className={`text-2xl sm:text-3xl font-bold mt-2 tabular-nums ${ui.textPrimary}`}
                         >
                           ৳{salesReport.dailyRevenue.toLocaleString()}
                         </p>
-                        <p className={`text-xs mt-1.5 ${ui.textMuted}`}>
+                        <p
+                          className={`text-xs mt-1.5 tabular-nums ${ui.textMuted}`}
+                        >
                           Units sold today:{" "}
                           <strong className={ui.textSecondary}>
                             {salesReport.dailyUnits}
                           </strong>
                         </p>
-                      </div>
+                      </button>
 
-                      <div
+                      <button
+                        type="button"
                         onClick={() => setSalesPeriodTab("monthly")}
-                        className={`p-5 rounded-2xl border cursor-pointer ${
+                        className={`text-left p-5 rounded-2xl border cursor-pointer transition-all ${
                           ui.cardBg
                         } ${
                           salesPeriodTab === "monthly"
@@ -5851,34 +6011,37 @@ const handleToggleStaffPermission = async (
                             : ""
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span
                             className={`text-xs font-semibold uppercase tracking-wider ${ui.textMuted}`}
                           >
-                            Monthly Sales (চলতি মাসের বিক্রি)
+                            Monthly Sales
                           </span>
                           <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ui.mutedInputBg}`}
+                            className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border ${ui.mutedInputBg}`}
                           >
                             {salesReport.monthlyCount} orders
                           </span>
                         </div>
                         <p
-                          className={`text-2xl sm:text-3xl font-bold mt-2 ${ui.textPrimary}`}
+                          className={`text-2xl sm:text-3xl font-bold mt-2 tabular-nums ${ui.textPrimary}`}
                         >
                           ৳{salesReport.monthlyRevenue.toLocaleString()}
                         </p>
-                        <p className={`text-xs mt-1.5 ${ui.textMuted}`}>
+                        <p
+                          className={`text-xs mt-1.5 tabular-nums ${ui.textMuted}`}
+                        >
                           Units sold this month:{" "}
                           <strong className={ui.textSecondary}>
                             {salesReport.monthlyUnits}
                           </strong>
                         </p>
-                      </div>
+                      </button>
 
-                      <div
+                      <button
+                        type="button"
                         onClick={() => setSalesPeriodTab("yearly")}
-                        className={`p-5 rounded-2xl border cursor-pointer ${
+                        className={`text-left p-5 rounded-2xl border cursor-pointer transition-all ${
                           ui.cardBg
                         } ${
                           salesPeriodTab === "yearly"
@@ -5888,14 +6051,14 @@ const handleToggleStaffPermission = async (
                             : ""
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span
                             className={`text-xs font-semibold uppercase tracking-wider ${ui.textMuted}`}
                           >
-                            Yearly Sales (চলতি বছরের বিক্রি)
+                            Yearly Sales
                           </span>
                           <span
-                            className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                            className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border ${
                               isDay
                                 ? "bg-amber-50 text-amber-700 border-amber-200"
                                 : "bg-amber-950/70 text-amber-300 border-amber-800/60"
@@ -5905,22 +6068,24 @@ const handleToggleStaffPermission = async (
                           </span>
                         </div>
                         <p
-                          className={`text-2xl sm:text-3xl font-bold mt-2 ${ui.textPrimary}`}
+                          className={`text-2xl sm:text-3xl font-bold mt-2 tabular-nums ${ui.textPrimary}`}
                         >
                           ৳{salesReport.yearlyRevenue.toLocaleString()}
                         </p>
-                        <p className={`text-xs mt-1.5 ${ui.textMuted}`}>
-                          Units sold this year:{" "}
+                        <p
+                          className={`text-xs mt-1.5 tabular-nums ${ui.textMuted}`}
+                        >
+                          Units this year:{" "}
                           <strong className={ui.textSecondary}>
                             {salesReport.yearlyUnits}
                           </strong>{" "}
                           • All-time: ৳
                           {salesReport.allTimeRevenue.toLocaleString()}
                         </p>
-                      </div>
+                      </button>
                     </div>
 
-                    {/* Product-Wise Sales Performance (Best Sellers vs Slow Moving) */}
+                    {/* Product-Wise Sales Performance */}
                     <div
                       className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
                     >
@@ -5929,14 +6094,14 @@ const handleToggleStaffPermission = async (
                       >
                         <div>
                           <h2
-                            className={`text-base sm:text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                            className={`text-base sm:text-lg font-bold flex items-center gap-2 capitalize ${ui.textPrimary}`}
                           >
                             <TrendingUp className="w-4 h-4 text-emerald-400" />
-                            Product Sales Breakdown &amp; Demand (
-                            {salesPeriodTab})
+                            Product Sales Breakdown ({salesPeriodTab})
                           </h2>
                           <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                            কোন প্রোডাক্ট কয়টা বিক্রি হয়েছে, কোনটা বেশি চলছে (Best Seller) এবং কোনটা কম চলছে (Low Demand) তা দেখুন।
+                            Sold quantity, order count, and demand status by
+                            product
                           </p>
                         </div>
 
@@ -5945,7 +6110,7 @@ const handleToggleStaffPermission = async (
                             className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
                           >
                             <Search
-                              className={`w-3.5 h-3.5 mr-1.5 ${ui.textMuted}`}
+                              className={`w-3.5 h-3.5 mr-1.5 shrink-0 ${ui.textMuted}`}
                             />
                             <input
                               type="text"
@@ -5954,7 +6119,11 @@ const handleToggleStaffPermission = async (
                               onChange={(e) =>
                                 setSalesProductSearch(e.target.value)
                               }
-                              className={`bg-transparent text-xs outline-none w-36 sm:w-44 ${ui.textPrimary}`}
+                              className={`bg-transparent text-xs outline-none w-36 sm:w-44 ${ui.textPrimary} ${
+                                isDay
+                                  ? "placeholder:text-slate-400"
+                                  : "placeholder:text-zinc-500"
+                              }`}
                             />
                           </div>
 
@@ -6002,7 +6171,7 @@ const handleToggleStaffPermission = async (
                         <p
                           className={`text-sm py-6 text-center ${ui.textMuted}`}
                         >
-                          কোনো প্রোডাক্ট সেলস ডাটা পাওয়া যায়নি।
+                          No product sales records match your filter.
                         </p>
                       ) : (
                         <div className="overflow-x-auto">
@@ -6012,7 +6181,7 @@ const handleToggleStaffPermission = async (
                                 className={`border-b ${ui.divider} ${ui.textMuted}`}
                               >
                                 <th className="py-2.5 px-3 font-semibold">
-                                  Rank
+                                  #
                                 </th>
                                 <th className="py-2.5 px-3 font-semibold">
                                   Product
@@ -6027,10 +6196,10 @@ const handleToggleStaffPermission = async (
                                   Orders
                                 </th>
                                 <th className="py-2.5 px-3 font-semibold">
-                                  Demand Status
+                                  Demand
                                 </th>
                                 <th className="py-2.5 px-3 font-semibold text-right">
-                                  Sales Revenue
+                                  Revenue
                                 </th>
                               </tr>
                             </thead>
@@ -6045,11 +6214,11 @@ const handleToggleStaffPermission = async (
                                 const ratio = item.unitsSold / maxUnits;
                                 const demandLabel =
                                   item.unitsSold === 0
-                                    ? "No Sales Yet"
+                                    ? "No Sales"
                                     : ratio >= 0.65
-                                    ? "High Demand (Hot)"
+                                    ? "High Demand"
                                     : ratio >= 0.25
-                                    ? "Steady Sales"
+                                    ? "Steady"
                                     : "Slow Moving";
 
                                 const demandStyle =
@@ -6072,7 +6241,7 @@ const handleToggleStaffPermission = async (
                                 return (
                                   <tr key={item.key} className={ui.hoverRow}>
                                     <td
-                                      className={`py-3 px-3 font-mono text-xs ${ui.textMuted}`}
+                                      className={`py-3 px-3 font-mono text-xs tabular-nums ${ui.textMuted}`}
                                     >
                                       #{idx + 1}
                                     </td>
@@ -6085,16 +6254,16 @@ const handleToggleStaffPermission = async (
                                             className="w-8 h-8 rounded-lg object-cover shrink-0"
                                           />
                                         )}
-                                        <div>
+                                        <div className="min-w-0">
                                           <p
-                                            className={`font-semibold ${ui.textPrimary}`}
+                                            className={`font-semibold truncate ${ui.textPrimary}`}
                                           >
                                             {item.name}
                                           </p>
                                           <p
-                                            className={`text-[11px] ${ui.textMuted}`}
+                                            className={`text-[11px] tabular-nums ${ui.textMuted}`}
                                           >
-                                            Stock left: {item.stock}
+                                            Stock: {item.stock}
                                           </p>
                                         </div>
                                       </div>
@@ -6106,25 +6275,25 @@ const handleToggleStaffPermission = async (
                                     </td>
                                     <td className="py-3 px-3 text-center">
                                       <span
-                                        className={`font-bold text-sm ${ui.textPrimary}`}
+                                        className={`font-bold text-sm tabular-nums ${ui.textPrimary}`}
                                       >
                                         {item.unitsSold} pcs
                                       </span>
                                     </td>
                                     <td
-                                      className={`py-3 px-3 text-center text-xs ${ui.textSecondary}`}
+                                      className={`py-3 px-3 text-center text-xs tabular-nums ${ui.textSecondary}`}
                                     >
                                       {item.orderCount}
                                     </td>
                                     <td className="py-3 px-3">
                                       <span
-                                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${demandStyle}`}
+                                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md border whitespace-nowrap ${demandStyle}`}
                                       >
                                         {demandLabel}
                                       </span>
                                     </td>
                                     <td
-                                      className={`py-3 px-3 font-bold text-right whitespace-nowrap ${ui.textPrimary}`}
+                                      className={`py-3 px-3 font-bold text-right whitespace-nowrap tabular-nums ${ui.textPrimary}`}
                                     >
                                       ৳{item.revenue.toLocaleString()}
                                     </td>
@@ -6137,6 +6306,7 @@ const handleToggleStaffPermission = async (
                       )}
                     </div>
 
+                    {/* Period Detailed Orders Report */}
                     <div
                       className={`p-5 sm:p-6 rounded-2xl border space-y-5 ${ui.cardBg}`}
                     >
@@ -6147,10 +6317,10 @@ const handleToggleStaffPermission = async (
                           <h2
                             className={`text-lg font-bold capitalize ${ui.textPrimary}`}
                           >
-                            {salesPeriodTab} Sales Detailed Report
+                            {salesPeriodTab} Sales Report
                           </h2>
                           <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                            Cancelled ও Returned অর্ডার বাদ দিয়ে প্রকৃত বিক্রির হিসাব দেখানো হচ্ছে।
+                            Excludes cancelled and returned orders
                           </p>
                         </div>
 
@@ -6177,16 +6347,16 @@ const handleToggleStaffPermission = async (
                       </div>
 
                       <div
-                        className={`grid grid-cols-2 sm:grid-cols-4 gap-3 border rounded-2xl p-4 ${ui.subCardBg}`}
+                        className={`grid grid-cols-2 sm:grid-cols-4 gap-3 border rounded-xl p-4 ${ui.subCardBg}`}
                       >
                         <div>
                           <p
                             className={`text-[11px] font-medium ${ui.textMuted}`}
                           >
-                            Selected Period Revenue
+                            Period Revenue
                           </p>
                           <p
-                            className={`text-base sm:text-lg font-bold mt-0.5 ${ui.textPrimary}`}
+                            className={`text-base sm:text-lg font-bold mt-0.5 tabular-nums ${ui.textPrimary}`}
                           >
                             ৳{salesReport.periodRevenue.toLocaleString()}
                           </p>
@@ -6198,7 +6368,7 @@ const handleToggleStaffPermission = async (
                             Valid Orders
                           </p>
                           <p
-                            className={`text-base sm:text-lg font-bold mt-0.5 ${ui.textSecondary}`}
+                            className={`text-base sm:text-lg font-bold mt-0.5 tabular-nums ${ui.textSecondary}`}
                           >
                             {salesReport.periodOrders.length}
                           </p>
@@ -6207,10 +6377,10 @@ const handleToggleStaffPermission = async (
                           <p
                             className={`text-[11px] font-medium ${ui.textMuted}`}
                           >
-                            Total Items Sold
+                            Units Sold
                           </p>
                           <p
-                            className={`text-base sm:text-lg font-bold mt-0.5 ${
+                            className={`text-base sm:text-lg font-bold mt-0.5 tabular-nums ${
                               isDay ? "text-emerald-700" : "text-emerald-400"
                             }`}
                           >
@@ -6224,7 +6394,7 @@ const handleToggleStaffPermission = async (
                             Avg. Order Value
                           </p>
                           <p
-                            className={`text-base sm:text-lg font-bold mt-0.5 ${ui.textPrimary}`}
+                            className={`text-base sm:text-lg font-bold mt-0.5 tabular-nums ${ui.textPrimary}`}
                           >
                             ৳{salesReport.avgOrderValue.toLocaleString()}
                           </p>
@@ -6235,7 +6405,8 @@ const handleToggleStaffPermission = async (
                         <p
                           className={`text-sm py-8 text-center ${ui.textMuted}`}
                         >
-                          এই {salesPeriodTab} সময়ে এখনো কোনো সফল বা সক্রিয় অর্ডার নেই।
+                          No valid orders recorded for the selected{" "}
+                          {salesPeriodTab} period.
                         </p>
                       ) : (
                         <div className="overflow-x-auto">
@@ -6305,7 +6476,7 @@ const handleToggleStaffPermission = async (
                                     </td>
                                     <td className="py-3 px-3">
                                       <span
-                                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${getStatusBadgeStyle(
+                                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${getStatusBadgeStyle(
                                           ord.status || "Pending",
                                           isDay
                                         )}`}
@@ -6314,7 +6485,7 @@ const handleToggleStaffPermission = async (
                                       </span>
                                     </td>
                                     <td
-                                      className={`py-3 px-3 font-bold text-right whitespace-nowrap ${ui.textPrimary}`}
+                                      className={`py-3 px-3 font-bold text-right whitespace-nowrap tabular-nums ${ui.textPrimary}`}
                                     >
                                       ৳
                                       {Number(ord.totalAmount).toLocaleString()}
@@ -6330,9 +6501,10 @@ const handleToggleStaffPermission = async (
                   </div>
                 )}
 
-                {/* ORDERS SECTION + TRX ID CROSS-CHECK VERIFICATION */}
+              {/* ORDERS SECTION + TRX ID CROSS-CHECK VERIFICATION */}
                 {activeSection === "orders" && (
                   <div className="space-y-5">
+                    {/* TrxID Cross-Check Box */}
                     <div
                       className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${ui.cardBg}`}
                     >
@@ -6342,10 +6514,11 @@ const handleToggleStaffPermission = async (
                             className={`text-sm sm:text-base font-bold flex items-center gap-2 ${ui.textPrimary}`}
                           >
                             <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                            TrxID Cross-Check &amp; Payment Verification
+                            TrxID Lookup &amp; Payment Verification
                           </h3>
                           <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                            bKash / Nagad / Rocket মেসেজের TrxID বা সেন্ডার নম্বর বসিয়ে ক্রস-চেক ও ভেরিফাই করুন।
+                            Cross-check bKash, Nagad, or Rocket TrxID or sender
+                            number against orders
                           </p>
                         </div>
 
@@ -6358,18 +6531,23 @@ const handleToggleStaffPermission = async (
                             />
                             <input
                               type="text"
-                              placeholder="Paste TrxID or Sender Number..."
+                              placeholder="Enter TrxID or sender number..."
                               value={trxLookupInput}
                               onChange={(e) =>
                                 setTrxLookupInput(e.target.value)
                               }
-                              className={`bg-transparent text-xs sm:text-sm font-mono outline-none w-full ${ui.textPrimary}`}
+                              className={`bg-transparent text-xs sm:text-sm font-mono outline-none w-full ${ui.textPrimary} ${
+                                isDay
+                                  ? "placeholder:text-slate-400"
+                                  : "placeholder:text-zinc-500"
+                              }`}
                             />
                             {trxLookupInput && (
                               <button
                                 type="button"
                                 onClick={() => setTrxLookupInput("")}
-                                className={`cursor-pointer ${ui.textMuted}`}
+                                aria-label="Clear TrxID lookup"
+                                className={`cursor-pointer ${ui.textMuted} hover:opacity-80`}
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -6380,13 +6558,13 @@ const handleToggleStaffPermission = async (
 
                       {trxLookupInput.trim() && (
                         <div
-                          className={`rounded-xl border p-3 space-y-2 ${ui.subCardBg}`}
+                          className={`rounded-xl border p-3.5 space-y-2.5 ${ui.subCardBg}`}
                         >
                           {trxMatchedOrders.length === 0 ? (
                             <div className="flex items-center gap-2 text-xs text-rose-400 font-semibold">
                               <AlertCircle className="w-4 h-4 shrink-0" />
                               <span>
-                                &ldquo;{trxLookupInput}&rdquo; TrxID-র সাথে কোনো অর্ডার মেলেনি!
+                                No order matched &ldquo;{trxLookupInput}&rdquo;.
                               </span>
                             </div>
                           ) : (
@@ -6398,18 +6576,22 @@ const handleToggleStaffPermission = async (
                                   className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                                 >
                                   <div className="space-y-0.5">
-                                    <p className={`font-bold ${ui.textPrimary}`}>
-                                      Match Found: #{mOrd._id.slice(-6)} —{" "}
+                                    <p
+                                      className={`font-bold ${ui.textPrimary}`}
+                                    >
+                                      #{mOrd._id.slice(-6)} —{" "}
                                       {mOrd.customerName} ({mOrd.phone})
                                     </p>
-                                    <p className={ui.textSecondary}>
+                                    <p
+                                      className={`tabular-nums ${ui.textSecondary}`}
+                                    >
                                       Method: <strong>{mPay.method}</strong> |
                                       TrxID:{" "}
                                       <strong className="font-mono">
                                         {mPay.trxId || "N/A"}
                                       </strong>{" "}
                                       {mPay.senderNumber
-                                        ? `| From: ${mPay.senderNumber}`
+                                        ? `| Sender: ${mPay.senderNumber}`
                                         : ""}{" "}
                                       | Advance: ৳{mPay.advancePaid} | Total: ৳
                                       {Number(
@@ -6424,7 +6606,7 @@ const handleToggleStaffPermission = async (
                                       onClick={() =>
                                         handleTogglePaymentVerified(mOrd, true)
                                       }
-                                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                                      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer ${
                                         mOrd.paymentVerified
                                           ? isDay
                                             ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
@@ -6434,15 +6616,15 @@ const handleToggleStaffPermission = async (
                                     >
                                       <CheckCircle2 className="w-3.5 h-3.5" />
                                       {mOrd.paymentVerified
-                                        ? "Verified ✓"
-                                        : "Verify & Approve TrxID"}
+                                        ? "Verified"
+                                        : "Verify TrxID"}
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setSelectedOrder(mOrd)}
                                       className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
                                     >
-                                      Inspect
+                                      Details
                                     </button>
                                   </div>
                                 </div>
@@ -6453,16 +6635,20 @@ const handleToggleStaffPermission = async (
                       )}
                     </div>
 
+                    {/* Customer Orders List */}
                     <div
                       className={`p-4 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
                     >
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                         <div>
-                          <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                            Customer Orders ({filteredOrders.length})
+                          <h2
+                            className={`text-lg font-bold tabular-nums ${ui.textPrimary}`}
+                          >
+                            Orders ({filteredOrders.length})
                           </h2>
                           <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                            Pipeline: Pending → Confirmed → Packed → Shipped → Delivered / Returned / Cancelled
+                            Pending → Confirmed → Packed → Shipped → Delivered /
+                            Returned / Cancelled
                           </p>
                         </div>
 
@@ -6471,14 +6657,18 @@ const handleToggleStaffPermission = async (
                             className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
                           >
                             <Search
-                              className={`w-4 h-4 mr-2 ${ui.textMuted}`}
+                              className={`w-4 h-4 mr-2 shrink-0 ${ui.textMuted}`}
                             />
                             <input
                               type="text"
-                              placeholder="Phone, ID or TrxID..."
+                              placeholder="Phone, order ID or TrxID..."
                               value={orderSearch}
                               onChange={(e) => setOrderSearch(e.target.value)}
-                              className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-52 ${ui.textPrimary}`}
+                              className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-52 ${ui.textPrimary} ${
+                                isDay
+                                  ? "placeholder:text-slate-400"
+                                  : "placeholder:text-zinc-500"
+                              }`}
                             />
                           </div>
 
@@ -6507,10 +6697,10 @@ const handleToggleStaffPermission = async (
                         <p
                           className={`text-sm py-6 text-center ${ui.textMuted}`}
                         >
-                          কোনো অর্ডার পাওয়া যায়নি।
+                          No orders found matching your criteria.
                         </p>
                       ) : (
-                        <div className="space-y-4">
+                        <div className="space-y-3.5">
                           {filteredOrders.map((order) => {
                             const pay = extractPaymentInfo(order.address);
                             const wallet = isWalletMethod(pay.method);
@@ -6525,13 +6715,13 @@ const handleToggleStaffPermission = async (
                             return (
                               <div
                                 key={order._id}
-                                className={`border rounded-2xl p-4 space-y-3.5 ${ui.subCardBg}`}
+                                className={`border rounded-2xl p-4 space-y-3 ${ui.subCardBg}`}
                               >
                                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                                   <div className="space-y-1.5 min-w-0">
                                     <div className="flex flex-wrap items-center gap-2">
                                       <span
-                                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadgeStyle(
+                                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md border ${getStatusBadgeStyle(
                                           order.status || "Pending",
                                           isDay
                                         )}`}
@@ -6544,8 +6734,8 @@ const handleToggleStaffPermission = async (
                                         onClick={() =>
                                           handleTogglePaymentVerified(order)
                                         }
-                                        title="Click to cross-check & verify payment"
-                                        className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border cursor-pointer ${
+                                        title="Click to toggle payment verification"
+                                        className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-md border cursor-pointer ${
                                           order.paymentVerified
                                             ? isDay
                                               ? "bg-emerald-50 text-emerald-700 border-emerald-200"
@@ -6560,15 +6750,15 @@ const handleToggleStaffPermission = async (
                                         <CreditCard className="w-3 h-3" />
                                         {pay.method}
                                         {pay.trxId
-                                          ? ` • TrxID: ${pay.trxId}`
+                                          ? ` • ${pay.trxId}`
                                           : ""}{" "}
                                         •{" "}
                                         {order.paymentVerified
-                                          ? "Verified ✓"
+                                          ? "Verified"
                                           : "Unverified"}
                                       </button>
 
-                                      {/* Inline TrxID Input Box for Unverified Payments */}
+                                      {/* Inline TrxID Verification for Unverified Payments */}
                                       {!order.paymentVerified &&
                                         (wallet || Boolean(pay.trxId)) && (
                                           <div className="inline-flex flex-wrap items-center gap-1.5">
@@ -6610,21 +6800,21 @@ const handleToggleStaffPermission = async (
                                                   order
                                                 )
                                               }
-                                              className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer ${ui.primaryBtn}`}
+                                              className={`px-2.5 py-0.5 rounded-lg text-[11px] font-semibold cursor-pointer ${ui.primaryBtn}`}
                                             >
                                               Verify
                                             </button>
                                             {currentInlineResult ===
                                               "not_match" && (
                                               <span
-                                                className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                                                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
                                                   isDay
                                                     ? "bg-rose-50 text-rose-700 border-rose-200"
                                                     : "bg-rose-950/70 text-rose-300 border-rose-800/60"
                                                 }`}
                                               >
                                                 <AlertCircle className="w-3 h-3" />
-                                                Not Match
+                                                Mismatch
                                               </span>
                                             )}
                                           </div>
@@ -6632,7 +6822,7 @@ const handleToggleStaffPermission = async (
 
                                       {order.courierTrackingCode && (
                                         <span
-                                          className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
+                                          className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md border ${ui.secondaryBtn}`}
                                         >
                                           {order.courierName || "Courier"}:{" "}
                                           {order.courierTrackingCode}
@@ -6641,7 +6831,7 @@ const handleToggleStaffPermission = async (
 
                                       {isStockDeducted && (
                                         <span
-                                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
                                             isDay
                                               ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                                               : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
@@ -6657,13 +6847,13 @@ const handleToggleStaffPermission = async (
                                           handleCopyText(
                                             order._id,
                                             order._id,
-                                            "Order ID কপি করা হয়েছে"
+                                            "Order ID copied"
                                           )
                                         }
                                         className={`inline-flex items-center gap-1 text-[11px] font-mono border px-2 py-0.5 rounded-md cursor-pointer ${ui.secondaryBtn}`}
                                         title="Copy Order ID"
                                       >
-                                        <span>ID: {order._id}</span>
+                                        <span>#{order._id.slice(-8)}</span>
                                         {copiedId === order._id ? (
                                           <Check className="w-3 h-3 text-emerald-500" />
                                         ) : (
@@ -6710,7 +6900,7 @@ const handleToggleStaffPermission = async (
                                     </p>
 
                                     <p
-                                      className={`text-sm font-bold ${ui.textPrimary}`}
+                                      className={`text-sm font-bold tabular-nums ${ui.textPrimary}`}
                                     >
                                       Total: ৳
                                       {Number(
@@ -6770,7 +6960,7 @@ const handleToggleStaffPermission = async (
                                       <label
                                         className={`block text-[11px] font-medium mb-1 ${ui.textMuted}`}
                                       >
-                                        Update Status
+                                        Status
                                       </label>
                                       <select
                                         disabled={updatingOrderId === order._id}
@@ -6801,7 +6991,7 @@ const handleToggleStaffPermission = async (
                   </div>
                 )}
 
-                {/* COURIER CONTROL SECTION */}
+{/* COURIER CONTROL SECTION */}
                 {activeSection === "courier" && (
                   <div className="space-y-5">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
@@ -6810,7 +7000,7 @@ const handleToggleStaffPermission = async (
                           Ready to Pack
                         </p>
                         <p
-                          className={`text-xl font-bold mt-1 ${ui.textPrimary}`}
+                          className={`text-xl font-bold mt-1 tabular-nums ${ui.textPrimary}`}
                         >
                           {
                             orders.filter(
@@ -6825,14 +7015,20 @@ const handleToggleStaffPermission = async (
                         <p className={`text-xs ${ui.textMuted}`}>
                           In Transit (Shipped)
                         </p>
-                        <p className={`text-xl font-bold mt-1 text-sky-400`}>
+                        <p
+                          className={`text-xl font-bold mt-1 tabular-nums ${
+                            isDay ? "text-sky-700" : "text-sky-400"
+                          }`}
+                        >
                           {orders.filter((o) => o.status === "Shipped").length}
                         </p>
                       </div>
                       <div className={`p-4 rounded-2xl border ${ui.cardBg}`}>
                         <p className={`text-xs ${ui.textMuted}`}>Delivered</p>
                         <p
-                          className={`text-xl font-bold mt-1 text-emerald-400`}
+                          className={`text-xl font-bold mt-1 tabular-nums ${
+                            isDay ? "text-emerald-700" : "text-emerald-400"
+                          }`}
                         >
                           {stats.deliveredCount}
                         </p>
@@ -6841,7 +7037,11 @@ const handleToggleStaffPermission = async (
                         <p className={`text-xs ${ui.textMuted}`}>
                           Returned / Cancelled
                         </p>
-                        <p className={`text-xl font-bold mt-1 text-rose-400`}>
+                        <p
+                          className={`text-xl font-bold mt-1 tabular-nums ${
+                            isDay ? "text-rose-700" : "text-rose-400"
+                          }`}
+                        >
                           {
                             orders.filter(
                               (o) =>
@@ -6859,14 +7059,14 @@ const handleToggleStaffPermission = async (
                       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                         <div>
                           <h2
-                            className={`text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
+                            className={`text-lg font-bold flex items-center gap-2 tabular-nums ${ui.textPrimary}`}
                           >
                             <Truck className="w-5 h-5" />
-                            Courier Dispatch &amp; Consignment Control (
-                            {courierOrders.length})
+                            Courier Dispatch ({courierOrders.length})
                           </h2>
                           <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                            Book SF বা Book Pathao বাটনে ক্লিক করে সরাসরি পার্সেল বুক করুন অথবা কাস্টম ট্র্যাকিং কোড দিয়ে Dispatch করুন।
+                            Book Steadfast or Pathao parcels or update
+                            tracking codes manually
                           </p>
                         </div>
 
@@ -6875,14 +7075,18 @@ const handleToggleStaffPermission = async (
                             className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
                           >
                             <Search
-                              className={`w-4 h-4 mr-2 ${ui.textMuted}`}
+                              className={`w-4 h-4 mr-2 shrink-0 ${ui.textMuted}`}
                             />
                             <input
                               type="text"
-                              placeholder="Tracking ID, Phone, Name..."
+                              placeholder="Tracking ID, phone, name..."
                               value={courierSearch}
                               onChange={(e) => setCourierSearch(e.target.value)}
-                              className={`bg-transparent text-xs outline-none w-44 ${ui.textPrimary}`}
+                              className={`bg-transparent text-xs outline-none w-44 ${ui.textPrimary} ${
+                                isDay
+                                  ? "placeholder:text-slate-400"
+                                  : "placeholder:text-zinc-500"
+                              }`}
                             />
                           </div>
 
@@ -6908,7 +7112,7 @@ const handleToggleStaffPermission = async (
                         <p
                           className={`text-sm py-8 text-center ${ui.textMuted}`}
                         >
-                          কোনো কুরিয়ার পার্সেল রেকর্ড পাওয়া যায়নি।
+                          No courier parcels found.
                         </p>
                       ) : (
                         <div className="space-y-3.5">
@@ -6942,7 +7146,7 @@ const handleToggleStaffPermission = async (
                                         #{ord._id.slice(-6)}
                                       </span>
                                       <span
-                                        className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${getStatusBadgeStyle(
+                                        className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-md border ${getStatusBadgeStyle(
                                           ord.status || "Pending",
                                           isDay
                                         )}`}
@@ -6951,16 +7155,16 @@ const handleToggleStaffPermission = async (
                                       </span>
                                       {ord.courierTrackingCode && (
                                         <span
-                                          className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
+                                          className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md border ${ui.secondaryBtn}`}
                                         >
                                           {ord.courierName || "Courier"}:{" "}
                                           {ord.courierTrackingCode}
                                         </span>
                                       )}
                                       <span
-                                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
+                                        className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border ${ui.secondaryBtn}`}
                                       >
-                                        COD Collectable: ৳
+                                        COD: ৳
                                         {pay.codDue !== null
                                           ? pay.codDue.toLocaleString()
                                           : Number(
@@ -7032,7 +7236,7 @@ const handleToggleStaffPermission = async (
                                         rel="noreferrer"
                                         className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-semibold ${ui.secondaryBtn}`}
                                       >
-                                        Track Parcel
+                                        Track
                                         <ExternalLink className="w-3 h-3" />
                                       </a>
                                     )}
@@ -7067,7 +7271,7 @@ const handleToggleStaffPermission = async (
                                   <div className="sm:col-span-4">
                                     <input
                                       type="text"
-                                      placeholder="Consignment / Tracking Code"
+                                      placeholder="Tracking / consignment code"
                                       value={cDraft.trackingCode}
                                       onChange={(e) =>
                                         setCourierDrafts((prev) => ({
@@ -7123,9 +7327,10 @@ const handleToggleStaffPermission = async (
                   </div>
                 )}
 
-                {/* PRODUCTS SECTION */}
+{/* PRODUCTS SECTION */}
                 {activeSection === "products" && (
                   <div className="space-y-5">
+                    {/* Flash Sale & Discount Manager */}
                     <div
                       className={`p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${ui.cardBg}`}
                     >
@@ -7133,10 +7338,10 @@ const handleToggleStaffPermission = async (
                         <h3
                           className={`text-sm sm:text-base font-bold ${ui.textPrimary}`}
                         >
-                          Flash Sale &amp; Discount Rule Manager
+                          Flash Sale Discount
                         </h3>
                         <p className={`text-xs ${ui.textMuted}`}>
-                          স্টোরে অফার প্রোডাক্ট সক্রিয় রাখতে ডিসকাউন্ট পার্সেন্টেজ সেট করে Apply করুন।
+                          Set a discount percentage and apply to store products
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -7148,7 +7353,7 @@ const handleToggleStaffPermission = async (
                           onChange={(e) =>
                             setFlashDiscountInput(e.target.value)
                           }
-                          className={`w-20 border rounded-xl px-3 py-2 text-xs font-bold outline-none ${ui.inputBg}`}
+                          className={`w-20 border rounded-xl px-3 py-2 text-xs font-bold tabular-nums outline-none ${ui.inputBg}`}
                         />
                         <span className={`text-xs font-bold ${ui.textMuted}`}>
                           % OFF
@@ -7164,12 +7369,13 @@ const handleToggleStaffPermission = async (
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                      {/* Add New Product Form */}
                       <form
                         onSubmit={handleAddProduct}
                         className={`lg:col-span-5 p-5 sm:p-6 rounded-2xl border space-y-4 h-fit ${ui.cardBg}`}
                       >
                         <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                          Add New Product
+                          Add Product
                         </h2>
 
                         <div>
@@ -7193,7 +7399,7 @@ const handleToggleStaffPermission = async (
                             <label
                               className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
                             >
-                              Store Category *
+                              Category *
                             </label>
                             <select
                               value={subCategory}
@@ -7214,7 +7420,7 @@ const handleToggleStaffPermission = async (
                             <label
                               className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
                             >
-                              Stock Quantity *
+                              Stock *
                             </label>
                             <input
                               type="number"
@@ -7267,8 +7473,7 @@ const handleToggleStaffPermission = async (
                             <label
                               className={`block text-xs font-medium ${ui.textSecondary}`}
                             >
-                              Product Images ({previewAddImages.length} selected)
-                              *
+                              Images ({previewAddImages.length} selected) *
                             </label>
                             {previewAddImages.length > 0 && (
                               <button
@@ -7295,13 +7500,13 @@ const handleToggleStaffPermission = async (
                               className={`text-xs font-semibold ${ui.textSecondary}`}
                             >
                               {processingImage
-                                ? "ছবি প্রসেস হচ্ছে..."
-                                : "ডিভাইস থেকে একাধিক ছবি সিলেক্ট করুন (Multiple Upload)"}
+                                ? "Processing images..."
+                                : "Select one or more photos from device"}
                             </span>
                             <span
                               className={`text-[11px] mt-0.5 ${ui.textMuted}`}
                             >
-                              JPG, PNG, WEBP • প্রথম ছবিটি Main Image হবে
+                              JPG, PNG, WEBP • First image is used as main
                             </span>
                             <input
                               ref={fileInputRef}
@@ -7335,7 +7540,11 @@ const handleToggleStaffPermission = async (
                                     handleAddImageUrl("add");
                                   }
                                 }}
-                                className={`bg-transparent text-xs outline-none w-full ${ui.textPrimary}`}
+                                className={`bg-transparent text-xs outline-none w-full ${ui.textPrimary} ${
+                                  isDay
+                                    ? "placeholder:text-slate-400"
+                                    : "placeholder:text-zinc-500"
+                                }`}
                               />
                             </div>
                             <button
@@ -7405,7 +7614,7 @@ const handleToggleStaffPermission = async (
                             <label
                               className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
                             >
-                              Badge Label
+                              Badge
                             </label>
                             <input
                               type="text"
@@ -7501,7 +7710,7 @@ const handleToggleStaffPermission = async (
                             <label
                               className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
                             >
-                              Variant Stock Map
+                              Variant Stock
                             </label>
                             <input
                               type="text"
@@ -7524,7 +7733,7 @@ const handleToggleStaffPermission = async (
                                 className="rounded"
                               />
                               <span className={ui.textPrimary}>
-                                Enable Flash Sale Badge &amp; Timer
+                                Enable Flash Sale
                               </span>
                             </label>
                           </div>
@@ -7535,7 +7744,7 @@ const handleToggleStaffPermission = async (
                             <label
                               className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
                             >
-                              Key Specs (Gadgets)
+                              Key Specs
                             </label>
                             <input
                               type="text"
@@ -7569,18 +7778,21 @@ const handleToggleStaffPermission = async (
                         >
                           {creatingProduct
                             ? "Saving..."
-                            : `Publish Product (${
+                            : `Add Product (${
                                 previewAddImages.length || 0
                               } Photos)`}
                         </button>
                       </form>
 
+                      {/* Products List */}
                       <div
                         className={`lg:col-span-7 p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
                       >
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                            Products &amp; Live Stock ({filteredProducts.length})
+                          <h2
+                            className={`text-lg font-bold tabular-nums ${ui.textPrimary}`}
+                          >
+                            Products ({filteredProducts.length})
                           </h2>
 
                           <div className="flex flex-col sm:flex-row gap-2">
@@ -7588,7 +7800,7 @@ const handleToggleStaffPermission = async (
                               className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
                             >
                               <Search
-                                className={`w-4 h-4 mr-2 ${ui.textMuted}`}
+                                className={`w-4 h-4 mr-2 shrink-0 ${ui.textMuted}`}
                               />
                               <input
                                 type="text"
@@ -7597,7 +7809,11 @@ const handleToggleStaffPermission = async (
                                 onChange={(e) =>
                                   setProductSearch(e.target.value)
                                 }
-                                className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-40 ${ui.textPrimary}`}
+                                className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-40 ${ui.textPrimary} ${
+                                  isDay
+                                    ? "placeholder:text-slate-400"
+                                    : "placeholder:text-zinc-500"
+                                }`}
                               />
                             </div>
 
@@ -7608,7 +7824,7 @@ const handleToggleStaffPermission = async (
                               }
                               className={`border rounded-xl px-3 py-1.5 text-xs sm:text-sm font-medium outline-none cursor-pointer ${ui.mutedInputBg}`}
                             >
-                              <option value="all">All 7 Categories</option>
+                              <option value="all">All Categories</option>
                               {STORE_SUBCATEGORIES.map((sub) => (
                                 <option key={sub} value={sub}>
                                   {sub}
@@ -7628,7 +7844,7 @@ const handleToggleStaffPermission = async (
                           <p
                             className={`text-sm py-6 text-center ${ui.textMuted}`}
                           >
-                            কোনো প্রোডাক্ট পাওয়া যায়নি।
+                            No products found.
                           </p>
                         ) : (
                           <div className="space-y-3">
@@ -7656,7 +7872,7 @@ const handleToggleStaffPermission = async (
                                       />
                                       {allImgs.length > 1 && (
                                         <span
-                                          className={`absolute -bottom-1.5 -right-1.5 inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full border shadow-2xs ${ui.secondaryBtn}`}
+                                          className={`absolute -bottom-1.5 -right-1.5 inline-flex items-center gap-0.5 text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-md border shadow-2xs ${ui.secondaryBtn}`}
                                         >
                                           <Images className="w-2.5 h-2.5" />
                                           {allImgs.length}
@@ -7670,7 +7886,7 @@ const handleToggleStaffPermission = async (
                                         {prod.name}
                                       </p>
                                       <p
-                                        className={`text-xs truncate ${ui.textMuted}`}
+                                        className={`text-xs truncate tabular-nums ${ui.textMuted}`}
                                       >
                                         {displaySub} •{" "}
                                         <span
@@ -7693,7 +7909,7 @@ const handleToggleStaffPermission = async (
                                       </p>
                                       <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                         <span
-                                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                          className={`text-[10px] font-semibold tabular-nums px-2 py-0.5 rounded-md border ${
                                             isLow
                                               ? isDay
                                                 ? "bg-rose-50 text-rose-700 border-rose-200"
@@ -7707,14 +7923,14 @@ const handleToggleStaffPermission = async (
                                           {isLow ? " (Low)" : ""}
                                         </span>
                                         {prod.flashSale?.enabled && (
-                                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-amber-500/40 text-amber-300 bg-amber-950/50">
+                                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md border border-amber-500/40 text-amber-300 bg-amber-950/50">
                                             Flash Sale
                                           </span>
                                         )}
                                         {prod.colors &&
                                           prod.colors.length > 0 && (
                                             <span
-                                              className={`text-[10px] font-medium px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
+                                              className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${ui.secondaryBtn}`}
                                             >
                                               {prod.colors.join(", ")}
                                             </span>
@@ -7749,29 +7965,23 @@ const handleToggleStaffPermission = async (
                                     >
                                       <Plus className="w-3.5 h-3.5" />
                                     </button>
-
                                     <button
                                       type="button"
                                       onClick={() => openEditModal(prod)}
-                                      className={`inline-flex items-center gap-1 border px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                                      className={`px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
                                     >
-                                      <Pencil className="w-3.5 h-3.5" />
                                       Edit
                                     </button>
-
                                     <button
                                       type="button"
                                       disabled={deletingProductId === prod._id}
-                                      onClick={() =>
-                                        handleDeleteProduct(prod._id)
-                                      }
-                                      className={`inline-flex items-center gap-1 border px-3 py-2 rounded-xl text-xs font-semibold disabled:opacity-50 cursor-pointer ${
+                                      onClick={() =>handleDeleteProduct(prod._id)}
+                                      className={`px-3 py-2 rounded-xl border text-xs font-semibold disabled:opacity-50 cursor-pointer ${
                                         isDay
                                           ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
                                           : "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/60"
                                       }`}
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
                                       {deletingProductId === prod._id
                                         ? "..."
                                         : "Delete"}
@@ -7786,401 +7996,776 @@ const handleToggleStaffPermission = async (
                     </div>
                   </div>
                 )}
+{/* COUPONS & STOREFRONT SYNC SECTION */}
 
-                {/* COUPONS & STOREFRONT SYNC SECTION */}
-                {activeSection === "coupons" && (
-                  <div className="space-y-6">
-                    <div
-                      className={`p-5 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${ui.cardBg}`}
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <Sparkles className="w-4 h-4 text-emerald-400" />
-                          <h2
-                            className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}
-                          >
-                            Live Storefront &amp; Coupon Sync Engine
-                          </h2>
-                          <span
-                            className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
-                          >
-                            v{deliverySettings.syncVersion || 1}
-                          </span>
-                        </div>
-                        <p className={`text-xs ${ui.textMuted}`}>
-                          মেইন ওয়েবসাইট (
-                          <span className="font-mono">
-                            maveron-store.vercel.app
-                          </span>
-                          )-এর চেকআউট কুপন, ডেলিভারি চার্জ, ওয়ালেট নম্বর ও থিম প্রিসেট রিয়েল-টাইমে সিঙ্ক করুন।
-                          {deliverySettings.lastSyncedAt
-                            ? ` • Last sync: ${formatDateTimeBD(
-                                deliverySettings.lastSyncedAt
-                              )}`
-                            : ""}
-                        </p>
-                      </div>
+{activeSection === "coupons" && (
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleManualStorefrontSync()}
-                          disabled={syncingStorefront}
-                          className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs cursor-pointer disabled:opacity-50 ${ui.primaryBtn}`}
-                        >
-                          <Radio
-                            className={`w-3.5 h-3.5 ${
-                              syncingStorefront ? "animate-spin" : ""
-                            }`}
-                          />
-                          {syncingStorefront
-                            ? "Syncing Store..."
-                            : "Sync All to Storefront"}
-                        </button>
-                      </div>
-                    </div>
+<div className="space-y-6">
 
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                      {/* Create Coupon Form */}
-                      <form
-                        onSubmit={handleCreateCoupon}
-                        className={`lg:col-span-5 p-5 sm:p-6 rounded-2xl border space-y-4 h-fit ${ui.cardBg}`}
-                      >
-                        <h3
-                          className={`text-base sm:text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
-                        >
-                          <Tag className="w-4 h-4" />
-                          Create Promo Coupon
-                        </h3>
+<div
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label
-                              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                            >
-                              Coupon Code *
-                            </label>
-                            <input
-                              type="text"
-                              placeholder="e.g. EID20"
-                              value={couponCodeInput}
-                              onChange={(e) =>
-                                setCouponCodeInput(e.target.value.toUpperCase())
-                              }
-                              className={`w-full border rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase outline-none ${ui.inputBg}`}
-                              required
-                            />
-                          </div>
+className={`p-5 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${ui.cardBg}`}
 
-                          <div>
-                            <label
-                              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                            >
-                              Discount Type
-                            </label>
-                            <select
-                              value={couponTypeInput}
-                              onChange={(e) =>
-                                setCouponTypeInput(
-                                  e.target.value === "fixed"
-                                    ? "fixed"
-                                    : "percent"
-                                )
-                              }
-                              className={`w-full border rounded-xl px-3 py-2.5 text-sm font-medium outline-none cursor-pointer ${ui.inputBg}`}
-                            >
-                              <option value="percent">Percentage (%)</option>
-                              <option value="fixed">Fixed Amount (৳)</option>
-                            </select>
-                          </div>
-                        </div>
+>
 
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <label
-                              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                            >
-                              {couponTypeInput === "percent"
-                                ? "Discount (%)"
-                                : "Discount (৳)"}{" "}
-                              *
-                            </label>
-                            <input
-                              type="number"
-                              min={1}
-                              max={couponTypeInput === "percent" ? 90 : 50000}
-                              value={couponValueInput}
-                              onChange={(e) =>
-                                setCouponValueInput(e.target.value)
-                              }
-                              className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                              required
-                            />
-                          </div>
+<div className="space-y-1">
 
-                          <div>
-                            <label
-                              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                            >
-                              Min Order (৳)
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              value={couponMinOrderInput}
-                              onChange={(e) =>
-                                setCouponMinOrderInput(e.target.value)
-                              }
-                              className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                            />
-                          </div>
-                        </div>
+<div className="flex items-center gap-2">
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label
-                              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                            >
-                              Max Cap (৳, Optional)
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              placeholder="e.g. 500"
-                              value={couponMaxDiscountInput}
-                              onChange={(e) =>
-                                setCouponMaxDiscountInput(e.target.value)
-                              }
-                              className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                            />
-                          </div>
+<Sparkles className="w-4 h-4 text-emerald-400" />
 
-                          <div>
-                            <label
-                              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                            >
-                              Expiry Date (Optional)
-                            </label>
-                            <input
-                              type="date"
-                              value={couponExpiresAtInput}
-                              onChange={(e) =>
-                                setCouponExpiresAtInput(e.target.value)
-                              }
-                              className={`w-full border rounded-xl px-3 py-2 text-xs outline-none ${ui.inputBg}`}
-                            />
-                          </div>
-                        </div>
+<h2
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Usage Limit (Optional)
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            placeholder="e.g. 100 (leave blank for unlimited)"
-                            value={couponUsageLimitInput}
-                            onChange={(e) =>
-                              setCouponUsageLimitInput(e.target.value)
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
+className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Offer Note / Description
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="e.g. Special discount for regular shoppers"
-                            value={couponDescInput}
-                            onChange={(e) => setCouponDescInput(e.target.value)}
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
+>
 
-                        <button
-                          type="submit"
-                          disabled={savingCoupon}
-                          className={`w-full py-3 rounded-xl text-sm cursor-pointer disabled:opacity-50 ${ui.primaryBtn}`}
-                        >
-                          {savingCoupon
-                            ? "Saving to DB..."
-                            : "Create & Sync Coupon"}
-                        </button>
-                      </form>
+Live Storefront &amp; Coupon Sync Engine
 
-                      {/* Coupons List */}
-                      <div
-                        className={`lg:col-span-7 p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                          <h3
-                            className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}
-                          >
-                            Promo Coupons ({filteredCoupons.length})
-                          </h3>
-                          <div
-                            className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
-                          >
-                            <Search
-                              className={`w-4 h-4 mr-2 ${ui.textMuted}`}
-                            />
-                            <input
-                              type="text"
-                              placeholder="Search coupon code..."
-                              value={couponSearch}
-                              onChange={(e) => setCouponSearch(e.target.value)}
-                              className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-44 ${ui.textPrimary}`}
-                            />
-                          </div>
-                        </div>
+</h2>
 
-                        {filteredCoupons.length === 0 ? (
-                          <p
-                            className={`text-sm py-8 text-center ${ui.textMuted}`}
-                          >
-                            কোনো কুপন পাওয়া যায়নি।
-                          </p>
-                        ) : (
-                          <div className="space-y-3">
-                            {filteredCoupons.map((cpn) => (
-                              <div
-                                key={cpn.id}
-                                className={`border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${ui.subCardBg}`}
-                              >
-                                <div className="space-y-1 min-w-0">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span
-                                      className={`font-mono text-sm font-bold px-2.5 py-0.5 rounded-lg border ${ui.secondaryBtn}`}
-                                    >
-                                      {cpn.code}
-                                    </span>
-                                    <span
-                                      className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
-                                        cpn.active
-                                          ? isDay
-                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                            : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
-                                          : isDay
-                                          ? "bg-slate-100 text-slate-600 border-slate-300"
-                                          : "bg-zinc-900 text-zinc-400 border-zinc-700"
-                                      }`}
-                                    >
-                                      {cpn.active ? "Active on Store" : "Paused"}
-                                    </span>
-                                    <span
-                                      className={`text-xs font-bold ${ui.textPrimary}`}
-                                    >
-                                      {cpn.type === "percent"
-                                        ? `${cpn.value}% OFF`
-                                        : `৳${cpn.value} OFF`}
-                                    </span>
-                                  </div>
+<span
 
-                                  <p className={`text-xs ${ui.textMuted}`}>
-                                    Min Order: ৳
-                                    {cpn.minOrderAmount.toLocaleString()}
-                                    {cpn.maxDiscount
-                                      ? ` • Max Cap: ৳${cpn.maxDiscount}`
-                                      : ""}
-                                    {cpn.usageLimit
-                                      ? ` • Used: ${
-                                          cpn.usedCount || 0
-                                        }/${cpn.usageLimit}`
-                                      : ` • Used: ${cpn.usedCount || 0}`}
-                                    {cpn.expiresAt
-                                      ? ` • Exp: ${cpn.expiresAt}`
-                                      : ""}
-                                  </p>
-                                  {cpn.description && (
-                                    <p
-                                      className={`text-xs ${ui.textSecondary}`}
-                                    >
-                                      {cpn.description}
-                                    </p>
-                                  )}
-                                </div>
+className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
 
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleCopyText(
-                                        cpn.code,
-                                        `cpn-${cpn.id}`,
-                                        "কুপন কোড কপি করা হয়েছে"
-                                      )
-                                    }
-                                    className={`p-2 rounded-xl border cursor-pointer ${ui.secondaryBtn}`}
-                                    title="Copy code"
-                                  >
-                                    {copiedId === `cpn-${cpn.id}` ? (
-                                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                    ) : (
-                                      <Copy className="w-3.5 h-3.5" />
-                                    )}
-                                  </button>
+>
 
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleToggleCouponActive(cpn.id)
-                                    }
-                                    className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-                                  >
-                                    {cpn.active ? "Pause" : "Activate"}
-                                  </button>
+v{deliverySettings.syncVersion || 1}
 
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void handleDeleteCoupon(cpn.id)
-                                    }
-                                    className={`p-2 rounded-xl border cursor-pointer ${
-                                      isDay
-                                        ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
-                                        : "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/60"
-                                    }`}
-                                    title="Delete coupon"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
+</span>
 
-                {/* CUSTOMERS SECTION */}
+</div>
+
+<p className={`text-xs ${ui.textMuted}`}>
+
+মেইন ওয়েবসাইট (
+
+<span className="font-mono">
+
+maveron-store.vercel.app
+
+</span>
+
+)-এর চেকআউট কুপন, ডেলিভারি চার্জ, ওয়ালেট নম্বর ও থিম প্রিসেট রিয়েল-টাইমে সিঙ্ক করুন।
+
+{deliverySettings.lastSyncedAt
+
+? ` • Last sync: ${formatDateTimeBD(
+
+deliverySettings.lastSyncedAt
+
+)}`
+
+: ""}
+
+</p>
+
+</div>
+
+
+
+<div className="flex flex-wrap items-center gap-2 shrink-0">
+
+<button
+
+type="button"
+
+onClick={() => void handleManualStorefrontSync()}
+
+disabled={syncingStorefront}
+
+className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs cursor-pointer disabled:opacity-50 ${ui.primaryBtn}`}
+
+>
+
+<Radio
+
+className={`w-3.5 h-3.5 ${
+
+syncingStorefront ? "animate-spin" : ""
+
+}`}
+
+/>
+
+{syncingStorefront
+
+? "Syncing Store..."
+
+: "Sync All to Storefront"}
+
+</button>
+
+</div>
+
+</div>
+
+
+
+<div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+{/* Create Coupon Form */}
+
+<form
+
+onSubmit={handleCreateCoupon}
+
+className={`lg:col-span-5 p-5 sm:p-6 rounded-2xl border space-y-4 h-fit ${ui.cardBg}`}
+
+>
+
+<h3
+
+className={`text-base sm:text-lg font-bold flex items-center gap-2 ${ui.textPrimary}`}
+
+>
+
+<Tag className="w-4 h-4" />
+
+Create Promo Coupon
+
+</h3>
+
+
+
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+Coupon Code *
+
+</label>
+
+<input
+
+type="text"
+
+placeholder="e.g. EID20"
+
+value={couponCodeInput}
+
+onChange={(e) =>
+
+setCouponCodeInput(e.target.value.toUpperCase())
+
+}
+
+className={`w-full border rounded-xl px-3.5 py-2.5 text-sm font-mono uppercase outline-none ${ui.inputBg}`}
+
+required
+
+/>
+
+</div>
+
+
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+Discount Type
+
+</label>
+
+<select
+
+value={couponTypeInput}
+
+onChange={(e) =>
+
+setCouponTypeInput(
+
+e.target.value === "fixed"
+
+? "fixed"
+
+: "percent"
+
+)
+
+}
+
+className={`w-full border rounded-xl px-3 py-2.5 text-sm font-medium outline-none cursor-pointer ${ui.inputBg}`}
+
+>
+
+<option value="percent">Percentage (%)</option>
+
+<option value="fixed">Fixed Amount (৳)</option>
+
+</select>
+
+</div>
+
+</div>
+
+
+
+<div className="grid grid-cols-2 gap-3">
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+{couponTypeInput === "percent"
+
+? "Discount (%)"
+
+: "Discount (৳)"}{" "}
+
+*
+
+</label>
+
+<input
+
+type="number"
+
+min={1}
+
+max={couponTypeInput === "percent" ? 90 : 50000}
+
+value={couponValueInput}
+
+onChange={(e) =>
+
+setCouponValueInput(e.target.value)
+
+}
+
+className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+
+required
+
+/>
+
+</div>
+
+
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+Min Order (৳)
+
+</label>
+
+<input
+
+type="number"
+
+min={0}
+
+value={couponMinOrderInput}
+
+onChange={(e) =>
+
+setCouponMinOrderInput(e.target.value)
+
+}
+
+className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+
+/>
+
+</div>
+
+</div>
+
+
+
+<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+Max Cap (৳, Optional)
+
+</label>
+
+<input
+
+type="number"
+
+min={0}
+
+placeholder="e.g. 500"
+
+value={couponMaxDiscountInput}
+
+onChange={(e) =>
+
+setCouponMaxDiscountInput(e.target.value)
+
+}
+
+className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+
+/>
+
+</div>
+
+
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+Expiry Date (Optional)
+
+</label>
+
+<input
+
+type="date"
+
+value={couponExpiresAtInput}
+
+onChange={(e) =>
+
+setCouponExpiresAtInput(e.target.value)
+
+}
+
+className={`w-full border rounded-xl px-3 py-2 text-xs outline-none ${ui.inputBg}`}
+
+/>
+
+</div>
+
+</div>
+
+
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+Usage Limit (Optional)
+
+</label>
+
+<input
+
+type="number"
+
+min={1}
+
+placeholder="e.g. 100 (leave blank for unlimited)"
+
+value={couponUsageLimitInput}
+
+onChange={(e) =>
+
+setCouponUsageLimitInput(e.target.value)
+
+}
+
+className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+
+/>
+
+</div>
+
+
+
+<div>
+
+<label
+
+className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+
+>
+
+Offer Note / Description
+
+</label>
+
+<input
+
+type="text"
+
+placeholder="e.g. Special discount for regular shoppers"
+
+value={couponDescInput}
+
+onChange={(e) => setCouponDescInput(e.target.value)}
+
+className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
+
+/>
+
+</div>
+
+
+
+<button
+
+type="submit"
+
+disabled={savingCoupon}
+
+className={`w-full py-3 rounded-xl text-sm cursor-pointer disabled:opacity-50 ${ui.primaryBtn}`}
+
+>
+
+{savingCoupon
+
+? "Saving to DB..."
+
+: "Create & Sync Coupon"}
+
+</button>
+
+</form>
+
+
+
+{/* Coupons List */}
+
+<div
+
+className={`lg:col-span-7 p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
+
+>
+
+<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+
+<h3
+
+className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}
+
+>
+
+Promo Coupons ({filteredCoupons.length})
+
+</h3>
+
+<div
+
+className={`flex items-center rounded-xl px-3 py-1.5 border ${ui.mutedInputBg}`}
+
+>
+
+<Search
+
+className={`w-4 h-4 mr-2 ${ui.textMuted}`}
+
+/>
+
+<input
+
+type="text"
+
+placeholder="Search coupon code..."
+
+value={couponSearch}
+
+onChange={(e) => setCouponSearch(e.target.value)}
+
+className={`bg-transparent text-xs sm:text-sm outline-none w-full sm:w-44 ${ui.textPrimary}`}
+
+/>
+
+</div>
+
+</div>
+
+
+
+{filteredCoupons.length === 0 ? (
+
+<p
+
+className={`text-sm py-8 text-center ${ui.textMuted}`}
+
+>
+
+কোনো কুপন পাওয়া যায়নি।
+
+</p>
+
+) : (
+
+<div className="space-y-3">
+
+{filteredCoupons.map((cpn) => (
+
+<div
+
+key={cpn.id}
+
+className={`border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${ui.subCardBg}`}
+
+>
+
+<div className="space-y-1 min-w-0">
+
+<div className="flex flex-wrap items-center gap-2">
+
+<span
+
+className={`font-mono text-sm font-bold px-2.5 py-0.5 rounded-lg border ${ui.secondaryBtn}`}
+
+>
+
+{cpn.code}
+
+</span>
+
+<span
+
+className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+
+cpn.active
+
+? isDay
+
+? "bg-emerald-50 text-emerald-700 border-emerald-200"
+
+: "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
+
+: isDay
+
+? "bg-slate-100 text-slate-600 border-slate-300"
+
+: "bg-zinc-900 text-zinc-400 border-zinc-700"
+
+}`}
+
+>
+
+{cpn.active ? "Active on Store" : "Paused"}
+
+</span>
+
+<span
+
+className={`text-xs font-bold ${ui.textPrimary}`}
+
+>
+
+{cpn.type === "percent"
+
+? `${cpn.value}% OFF`
+
+: `৳${cpn.value} OFF`}
+
+</span>
+
+</div>
+
+
+
+<p className={`text-xs ${ui.textMuted}`}>
+
+Min Order: ৳
+
+{cpn.minOrderAmount.toLocaleString()}
+
+{cpn.maxDiscount
+
+? ` • Max Cap: ৳${cpn.maxDiscount}`
+
+: ""}
+
+{cpn.usageLimit
+
+? ` • Used: ${
+
+cpn.usedCount || 0
+
+}/${cpn.usageLimit}`
+
+: ` • Used: ${cpn.usedCount || 0}`}
+
+{cpn.expiresAt
+
+? ` • Exp: ${cpn.expiresAt}`
+
+: ""}
+
+</p>
+
+{cpn.description && (
+
+<p
+
+className={`text-xs ${ui.textSecondary}`}
+
+>
+
+{cpn.description}
+
+</p>
+
+)}
+
+</div>
+
+
+
+<div className="flex items-center gap-2 shrink-0">
+
+<button
+
+type="button"
+
+onClick={() =>
+
+handleCopyText(
+
+cpn.code,
+
+`cpn-${cpn.id}`,
+
+"কুপন কোড কপি করা হয়েছে"
+
+)
+
+}
+
+className={`p-2 rounded-xl border cursor-pointer ${ui.secondaryBtn}`}
+
+title="Copy code"
+
+>
+
+{copiedId === `cpn-${cpn.id}` ? (
+
+<Check className="w-3.5 h-3.5 text-emerald-400" />
+
+) : (
+
+<Copy className="w-3.5 h-3.5" />
+
+)}
+
+</button>
+
+
+
+<button
+
+type="button"
+
+onClick={() =>
+
+void handleToggleCouponActive(cpn.id)
+
+}
+
+className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+
+>
+
+{cpn.active ? "Pause" : "Activate"}
+
+</button>
+
+
+
+<button
+
+type="button"
+
+onClick={() =>
+
+void handleDeleteCoupon(cpn.id)
+
+}
+
+className={`p-2 rounded-xl border cursor-pointer ${
+
+isDay
+
+? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
+
+: "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/60"
+
+}`}
+
+title="Delete coupon"
+
+>
+
+<Trash2 className="w-3.5 h-3.5" />
+
+</button>
+
+</div>
+
+</div>
+
+))}
+
+</div>
+
+)}
+
+</div>
+
+</div>
+
+</div>
+
+)}
+
+            {/* CUSTOMERS SECTION */}
                 {activeSection === "customers" && (
                   <div
                     className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
+                        <h2
+                          className={`text-lg font-bold tabular-nums ${ui.textPrimary}`}
+                        >
                           Customers ({customersList.length})
                         </h2>
                         <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                          অর্ডার হিস্টোরি ও মোট খরচ দেখতে যেকোনো কাস্টমারের উপর ক্লিক করুন।
+                          Click any customer row to inspect order history and
+                          total spend
                         </p>
                       </div>
                     </div>
 
                     {customersList.length === 0 ? (
                       <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
-                        কোনো কাস্টমার ডাটা পাওয়া যায়নি।
+                        No customer records available yet.
                       </p>
                     ) : (
                       <div className="overflow-x-auto">
@@ -8190,7 +8775,7 @@ const handleToggleStaffPermission = async (
                               className={`border-b ${ui.divider} ${ui.textMuted}`}
                             >
                               <th className="py-2.5 px-3 font-semibold">
-                                Customer Name
+                                Customer
                               </th>
                               <th className="py-2.5 px-3 font-semibold">
                                 Phone
@@ -8210,9 +8795,12 @@ const handleToggleStaffPermission = async (
                             {customersList.map((cust) => (
                               <tr
                                 key={cust.phone || cust.name}
-                                onClick={() =>
-                                  setSelectedCustomerPhone(cust.phone)
-                                }
+                                onClick={() => {
+                                  if (cust.phone) {
+                                    setSelectedCustomerPhone(cust.phone);
+                                  }
+                                }}
+                                title="Click to view order history"
                                 className={`cursor-pointer ${ui.hoverRow}`}
                               >
                                 <td
@@ -8223,22 +8811,22 @@ const handleToggleStaffPermission = async (
                                 <td
                                   className={`py-3 px-3 font-mono text-xs ${ui.textSecondary}`}
                                 >
-                                  {cust.phone}
+                                  {cust.phone || "—"}
                                 </td>
                                 <td
                                   className={`py-3 px-3 text-xs max-w-xs truncate ${ui.textMuted}`}
                                 >
-                                  {cust.address}
+                                  {cust.address || "—"}
                                 </td>
                                 <td
-                                  className={`py-3 px-3 text-center font-semibold ${ui.textSecondary}`}
+                                  className={`py-3 px-3 text-center font-semibold tabular-nums ${ui.textSecondary}`}
                                 >
                                   {cust.orderCount}
                                 </td>
                                 <td
-                                  className={`py-3 px-3 font-bold text-right ${ui.textPrimary}`}
+                                  className={`py-3 px-3 font-bold text-right tabular-nums ${ui.textPrimary}`}
                                 >
-                                  ৳{cust.totalSpent.toLocaleString()}
+                                  ৳{Number(cust.totalSpent || 0).toLocaleString()}
                                 </td>
                               </tr>
                             ))}
@@ -8249,127 +8837,257 @@ const handleToggleStaffPermission = async (
                   </div>
                 )}
 
-                {/* USERS ACTIVITY SECTION */}
-                {activeSection === "users" && (
-                  <div
-                    className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
+{/* USERS ACTIVITY SECTION */}
+{activeSection === "users" && (() => {
+  const providers = Array.from(
+    new Set(
+      filteredLoggedInUsers
+        .map((u) => String(u.provider || "").trim())
+        .filter(Boolean)
+    )
+  );
+
+  const visibleUsers = filteredLoggedInUsers.filter((usr) => {
+    const matchesProvider =
+      providerFilter === "all" ||
+      String(usr.provider || "").toLowerCase() === providerFilter.toLowerCase();
+
+    const q = userSearch.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      String(usr.name || "").toLowerCase().includes(q) ||
+      String(usr.email || "").toLowerCase().includes(q);
+
+    return matchesProvider && matchesSearch;
+  });
+
+  return (
+    <div className={`p-4 sm:p-5 rounded-xl border space-y-4 ${ui.cardBg}`}>
+      {/* Header & Controls */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2
+              className={`text-base sm:text-lg font-bold tabular-nums ${ui.textPrimary}`}
+            >
+              Store Users
+            </h2>
+            <span
+              className={`text-xs font-semibold px-2 py-0.5 rounded-md border tabular-nums ${ui.secondaryBtn}`}
+            >
+              {visibleUsers.length} / {filteredLoggedInUsers.length}
+            </span>
+          </div>
+          <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+            Select a row to inspect account profile, session info, and recent
+            store activity
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={userSearch}
+            onChange={(e) => setUserSearch(e.target.value)}
+            placeholder="Search name or email..."
+            className={`px-3 py-1.5 rounded-lg border text-xs outline-none w-48 sm:w-56 ${
+              ui.inputBg ?? ui.cardBg
+            } ${ui.textPrimary} ${ui.divider}`}
+          />
+
+          <select
+            value={providerFilter}
+            onChange={(e) => setProviderFilter(e.target.value)}
+            aria-label="Filter by provider"
+            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium outline-none cursor-pointer ${ui.secondaryBtn}`}
+          >
+            <option value="all">All Providers</option>
+            {providers.map((prov) => (
+              <option key={prov} value={prov}>
+                {prov.toUpperCase()}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => void loadLoggedInUsers()}
+            className={`inline-flex items-center gap-1.5 border px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Table */}
+      {visibleUsers.length === 0 ? (
+        <div className={`py-8 text-center border rounded-xl ${ui.divider}`}>
+          <p className={`text-xs sm:text-sm font-medium ${ui.textMuted}`}>
+            No matching store users found.
+          </p>
+          {(userSearch || providerFilter !== "all") && (
+            <button
+              type="button"
+              onClick={() => {
+                setUserSearch("");
+                setProviderFilter("all");
+              }}
+              className={`mt-2 inline-flex items-center px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+            >
+              Clear Filters
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className={`overflow-x-auto border rounded-xl ${ui.divider}`}>
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr
+                className={`border-b uppercase tracking-wider text-[11px] ${ui.divider} ${ui.textMuted}`}
+              >
+                <th className="py-2.5 px-3 font-semibold">User</th>
+                <th className="py-2.5 px-3 font-semibold">Email</th>
+                <th className="py-2.5 px-3 font-semibold">Auth Provider</th>
+                <th className="py-2.5 px-3 font-semibold">Status</th>
+                <th className="py-2.5 px-3 font-semibold">Last Activity</th>
+                <th className="py-2.5 px-3 font-semibold text-right">
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody className={`divide-y ${ui.divider}`}>
+              {visibleUsers.map((usr) => {
+                const isBlocked = Boolean(
+                  (usr as { isBlocked?: boolean; blocked?: boolean }).isBlocked ||
+                    (usr as { isBlocked?: boolean; blocked?: boolean }).blocked
+                );
+
+                return (
+                  <tr
+                    key={usr.email}
+                    onClick={() => setSelectedUserActivity(usr)}
+                    className={`cursor-pointer transition-colors ${ui.hoverRow}`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div>
-                        <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                          Logged-In Store Users &amp; Activity (
-                          {filteredLoggedInUsers.length})
-                        </h2>
-                        <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                          মেইন স্টোরফ্রন্টে লগইন বা রেজিস্টার করা ইউজারদের প্রোফাইল ও সম্পূর্ণ অ্যাক্টিভিটি দেখতে যেকোনো ইউজারে ক্লিক করুন।
-                        </p>
+                    <td className="py-2.5 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`w-7 h-7 rounded-lg border flex items-center justify-center text-[11px] font-bold shrink-0 ${ui.secondaryBtn} ${ui.textPrimary}`}
+                        >
+                          {String(usr.name || usr.email || "U")
+                            .trim()
+                            .charAt(0)
+                            .toUpperCase()}
+                        </span>
+                        <span
+                          className={`font-semibold truncate max-w-[160px] ${ui.textPrimary}`}
+                        >
+                          {usr.name || "Unnamed User"}
+                        </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void loadLoggedInUsers()}
-                        className={`inline-flex items-center gap-1.5 border px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer self-start ${ui.secondaryBtn}`}
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        Sync Users
-                      </button>
-                    </div>
+                    </td>
 
-                    {filteredLoggedInUsers.length === 0 ? (
-                      <p className={`text-sm py-6 text-center ${ui.textMuted}`}>
-                        এখনো কোনো লগইনকৃত ইউজার পাওয়া যায়নি।
-                      </p>
-                    ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                          <thead>
-                            <tr
-                              className={`border-b ${ui.divider} ${ui.textMuted}`}
-                            >
-                              <th className="py-2.5 px-3 font-semibold">
-                                User
-                              </th>
-                              <th className="py-2.5 px-3 font-semibold">
-                                Email
-                              </th>
-                              <th className="py-2.5 px-3 font-semibold">
-                                Provider
-                              </th>
-                              <th className="py-2.5 px-3 font-semibold">
-                                Last Activity
-                              </th>
-                              <th className="py-2.5 px-3 font-semibold text-right">
-                                Actions
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className={`divide-y ${ui.divider}`}>
-                            {filteredLoggedInUsers.map((usr) => (
-                              <tr
-                                key={usr.email}
-                                onClick={() => setSelectedUserActivity(usr)}
-                                className={`cursor-pointer ${ui.hoverRow}`}
-                              >
-                                <td
-                                  className={`py-3 px-3 font-semibold ${ui.textPrimary}`}
-                                >
-                                  {usr.name}
-                                </td>
-                                <td
-                                  className={`py-3 px-3 font-mono text-xs ${ui.textSecondary}`}
-                                >
-                                  {usr.email}
-                                </td>
-                                <td className="py-3 px-3">
-                                  <span
-                                    className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${ui.secondaryBtn}`}
-                                  >
-                                    {usr.provider}
-                                  </span>
-                                </td>
-                                <td
-                                  className={`py-3 px-3 text-xs ${ui.textMuted}`}
-                                >
-                                  {usr.lastActiveAt
-                                    ? formatDateTimeBD(usr.lastActiveAt)
-                                    : "Active session"}
-                                </td>
-                                <td
-                                  className="py-3 px-3 text-right"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <div className="inline-flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setSelectedUserActivity(usr)
-                                      }
-                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-                                    >
-                                      <Eye className="w-3.5 h-3.5" />
-                                      Activity
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteLocalUser(usr)}
-                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${
-                                        isDay
-                                          ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
-                                          : "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/60"
-                                      }`}
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      Remove
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                    <td
+                      className={`py-2.5 px-3 font-mono text-[11px] ${ui.textSecondary}`}
+                    >
+                      <div className="inline-flex items-center gap-1.5">
+                        <span>{usr.email}</span>
+                        <button
+                          type="button"
+                          title="Copy email"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void navigator.clipboard?.writeText(usr.email);
+                          }}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-sans font-medium cursor-pointer ${ui.secondaryBtn}`}
+                        >
+                          Copy
+                        </button>
                       </div>
-                    )}
-                  </div>
-                )}
+                    </td>
+
+                    <td className="py-2.5 px-3">
+                      <span
+                        className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md border ${ui.secondaryBtn}`}
+                      >
+                        {usr.provider || "email"}
+                      </span>
+                    </td>
+
+                    <td className="py-2.5 px-3">
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md border ${
+                          isBlocked
+                            ? isDay
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : "bg-rose-950/60 text-rose-300 border-rose-800/60"
+                            : isDay
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-emerald-950/60 text-emerald-300 border-emerald-800/60"
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            isBlocked ? "bg-rose-500" : "bg-emerald-500"
+                          }`}
+                        />
+                        {isBlocked ? "Restricted" : "Active"}
+                      </span>
+                    </td>
+
+                    <td
+                      className={`py-2.5 px-3 text-[11px] tabular-nums whitespace-nowrap ${ui.textMuted}`}
+                    >
+                      {usr.lastActiveAt
+                        ? formatDateTimeBD(usr.lastActiveAt)
+                        : "Active session"}
+                    </td>
+
+                    <td
+                      className="py-2.5 px-3 text-right whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedUserActivity(usr)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Inspect
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Remove user "${usr.email}" from local user list?`
+                              )
+                            ) {
+                              void handleDeleteLocalUser(usr);
+                            }
+                          }}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                            isDay
+                              ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
+                              : "bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border-rose-800/60"
+                          }`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Remove
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+})()}
 
                 {/* SUBSCRIBERS + COMPANY EMAIL COMPOSER SECTION */}
                 {activeSection === "subscribers" && (
@@ -9036,549 +9754,703 @@ const handleToggleStaffPermission = async (
                   </div>
                 )}
 
-                {/* ACTIVITY TIMELINE SECTION */}
-                {activeSection === "activity" && (
-                  <div
-                    className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
+      {/* ACTIVITY TIMELINE SECTION */}
+{activeSection === "activity" && (() => {
+  const typeBadgeClass = (rawType: unknown) => {
+    const t = String(rawType || "").toLowerCase();
+    if (t === "audit" || t === "security") {
+      return isDay
+        ? "bg-amber-50 text-amber-800 border-amber-200"
+        : "bg-amber-950/60 text-amber-300 border-amber-800/60";
+    }
+    if (t === "order" || t === "checkout") {
+      return isDay
+        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+        : "bg-emerald-950/60 text-emerald-300 border-emerald-800/60";
+    }
+    if (t === "courier") {
+      return isDay
+        ? "bg-sky-50 text-sky-700 border-sky-200"
+        : "bg-sky-950/60 text-sky-300 border-sky-800/60";
+    }
+    if (t === "login") {
+      return isDay
+        ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+        : "bg-indigo-950/60 text-indigo-300 border-indigo-800/60";
+    }
+    if (t === "mail" || t === "review") {
+      return isDay
+        ? "bg-violet-50 text-violet-700 border-violet-200"
+        : "bg-violet-950/60 text-violet-300 border-violet-800/60";
+    }
+    return ui.secondaryBtn;
+  };
+
+  const q = activitySearch.trim().toLowerCase();
+  const visibleLogs = filteredActivityLogs.filter((act) => {
+    if (!q) return true;
+    return (
+      String(act.actor || "").toLowerCase().includes(q) ||
+      String(act.detail || "").toLowerCase().includes(q) ||
+      String(act.type || "").toLowerCase().includes(q) ||
+      String(act.role || "").toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div className={`p-4 sm:p-5 rounded-xl border space-y-4 ${ui.cardBg}`}>
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}>
+              Activity Timeline
+            </h2>
+            <span
+              className={`text-xs font-semibold px-2 py-0.5 rounded-md border tabular-nums ${ui.secondaryBtn}`}
+            >
+              {visibleLogs.length} / {filteredActivityLogs.length}
+            </span>
+          </div>
+          <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+            Login, Checkout, Order Status, Courier Dispatch, Review ও Admin Audit—সব এক টাইমলাইনে।
+          </p>
+        </div>
+
+        {/* Search Input */}
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={activitySearch}
+            onChange={(e) => setActivitySearch(e.target.value)}
+            placeholder="Search actor, order, or detail..."
+            className={`px-3 py-1.5 rounded-lg border text-xs outline-none w-full sm:w-64 ${
+              ui.inputBg ?? ui.cardBg
+            } ${ui.textPrimary} ${ui.divider}`}
+          />
+          {activitySearch && (
+            <button
+              type="button"
+              onClick={() => setActivitySearch("")}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Category Filter Pills */}
+      <div className="flex flex-wrap gap-1.5 pb-1">
+        {[
+          "All",
+          "Login",
+          "Checkout",
+          "Order",
+          "Courier",
+          "Review",
+          "Mail",
+          "Audit",
+        ].map((tp) => {
+          const isSelected = activityFilter === tp;
+          return (
+            <button
+              key={tp}
+              type="button"
+              onClick={() => setActivityFilter(tp)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                isSelected ? ui.navActive : ui.secondaryBtn
+              }`}
+            >
+              {tp}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Log List */}
+      {visibleLogs.length === 0 ? (
+        <div className={`py-8 text-center border rounded-xl ${ui.divider}`}>
+          <p className={`text-xs sm:text-sm ${ui.textMuted}`}>
+            এই ফিল্টারে কোনো অ্যাক্টিভিটি লগ পাওয়া যায়নি।
+          </p>
+          {(activityFilter !== "All" || activitySearch) && (
+            <button
+              type="button"
+              onClick={() => {
+                setActivityFilter("All");
+                setActivitySearch("");
+              }}
+              className={`mt-2.5 inline-flex items-center px-3 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+            >
+              Reset All Filters
+            </button>
+          )}
+        </div>
+      ) : (
+        <div
+          className={`border rounded-xl divide-y overflow-hidden ${ui.divider}`}
+        >
+          {visibleLogs.map((act) => (
+            <div
+              key={act.id}
+              className={`px-3.5 py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2 transition-colors ${ui.hoverRow}`}
+            >
+              <div className="space-y-1 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border ${typeBadgeClass(
+                      act.type
+                    )}`}
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                          Real-Time Activity Timeline (
-                          {filteredActivityLogs.length})
-                        </h2>
-                        <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                          Login, Checkout, Order Status, Courier Dispatch, Review ও Admin Audit—সব এক টাইমলাইনে।
-                        </p>
-                      </div>
+                    {act.type}
+                  </span>
+                  <span className={`text-xs sm:text-sm font-bold ${ui.textPrimary}`}>
+                    {act.actor}
+                  </span>
+                  {act.role && (
+                    <span
+                      className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-md border ${ui.mutedInputBg}`}
+                    >
+                      {act.role}
+                    </span>
+                  )}
+                </div>
+                <p
+                  className={`text-xs leading-relaxed break-words ${ui.textSecondary}`}
+                >
+                  {act.detail}
+                </p>
+              </div>
 
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          "All",
-                          "Login",
-                          "Checkout",
-                          "Order",
-                          "Courier",
-                          "Review",
-                          "Mail",
-                          "Audit",
-                        ].map((tp) => (
-                          <button
-                            key={tp}
-                            type="button"
-                            onClick={() => setActivityFilter(tp)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                              activityFilter === tp
-                                ? ui.navActive
-                                : ui.secondaryBtn
-                            }`}
-                          >
-                            {tp}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {filteredActivityLogs.length === 0 ? (
-                      <p className={`text-sm py-8 text-center ${ui.textMuted}`}>
-                        এই ফিল্টারে কোনো অ্যাক্টিভিটি লগ পাওয়া যায়নি।
-                      </p>
-                    ) : (
-                      <div className={`divide-y ${ui.divider}`}>
-                        {filteredActivityLogs.map((act) => (
-                          <div
-                            key={act.id}
-                            className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                          >
-                            <div className="space-y-1 min-w-0">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                  className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${ui.secondaryBtn}`}
-                                >
-                                  {act.type}
-                                </span>
-                                <span
-                                  className={`text-sm font-bold ${ui.textPrimary}`}
-                                >
-                                  {act.actor}
-                                </span>
-                                {act.role && (
-                                  <span
-                                    className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${ui.mutedInputBg}`}
-                                  >
-                                    {act.role}
-                                  </span>
-                                )}
-                              </div>
-                              <p
-                                className={`text-xs sm:text-sm ${ui.textSecondary}`}
-                              >
-                                {act.detail}
-                              </p>
-                            </div>
-
-                            <span
-                              className={`text-xs font-mono shrink-0 ${ui.textMuted}`}
-                            >
-                              {formatDateTimeBD(act.timestamp)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+              <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0">
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${ui.textMuted}`}
+                >
+                  {formatDateTimeBD(act.timestamp)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(
+                      `[${act.type}] ${act.actor}: ${act.detail} (${formatDateTimeBD(
+                        act.timestamp
+                      )})`
+                    );
+                  }}
+                  className={`text-[10px] font-medium px-2 py-0.5 rounded border cursor-pointer ${ui.secondaryBtn}`}
+                >
+                  Copy Log
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+})()}         
+           
 {/* SETTINGS SECTION */}
-                {activeSection === "settings" && (
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <form
-                      onSubmit={handleSaveDeliverySettings}
-                      className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                            Storefront Sync, Delivery &amp; Payment Settings
-                          </h2>
-                          <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                            চার্জ, বিকাশ/নগদ/রকেট নম্বর, থিম এবং অ্যানাউন্সমেন্ট সেভ করলেই মেইন স্টোরে আপডেট হবে।
-                          </p>
-                        </div>
-                        <span
-                          className={`text-[11px] font-mono px-2.5 py-1 rounded-full border shrink-0 ${ui.secondaryBtn}`}
-                        >
-                          v{deliverySettings.syncVersion || 1}
-                        </span>
-                      </div>
+{activeSection === "settings" && (
+  <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+    {/* Left 7 Cols: Storefront, Delivery & Payment Configuration */}
+    <form
+      onSubmit={handleSaveDeliverySettings}
+      className={`xl:col-span-7 p-4 sm:p-5 rounded-xl border space-y-5 ${ui.cardBg}`}
+    >
+      <div className="flex items-start justify-between gap-3 pb-3 border-b border-inherit">
+        <div>
+          <h2 className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}>
+            Storefront, Delivery &amp; Payment Settings
+          </h2>
+          <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+            চার্জ, বিকাশ/নগদ/রকেট নম্বর, থিম এবং অ্যানাউন্সমেন্ট সেভ করলেই মেইন স্টোরে আপডেট হবে।
+          </p>
+        </div>
+        <span
+          className={`text-[11px] font-mono px-2.5 py-1 rounded-lg border shrink-0 tabular-nums ${ui.secondaryBtn}`}
+        >
+          Sync v{deliverySettings.syncVersion || 1}
+        </span>
+      </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Store Brand Name
-                          </label>
-                          <input
-                            type="text"
-                            value={deliverySettings.storeName}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                storeName: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
+      {/* Group 1: Brand & Storefront */}
+      <div className="space-y-3">
+        <p
+          className={`text-[11px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+        >
+          Brand &amp; Storefront
+        </p>
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Support Email (Sender)
-                          </label>
-                          <input
-                            type="email"
-                            value={deliverySettings.supportEmail}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                supportEmail: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
-                      </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Store Brand Name
+            </label>
+            <input
+              type="text"
+              value={deliverySettings.storeName}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  storeName: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+            />
+          </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Storefront Theme Preset
-                          </label>
-                          <select
-                            value={
-                              deliverySettings.storefrontThemePreset ||
-                              "maveron-obsidian"
-                            }
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                storefrontThemePreset:
-                                  e.target.value === "maveron-ivory"
-                                    ? "maveron-ivory"
-                                    : "maveron-obsidian",
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none cursor-pointer ${ui.inputBg}`}
-                          >
-                            <option value="maveron-obsidian">
-                              Obsidian Luxury (Dark)
-                            </option>
-                            <option value="maveron-ivory">
-                              Ivory Editorial (Light)
-                            </option>
-                          </select>
-                        </div>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Support Email (Sender)
+            </label>
+            <input
+              type="email"
+              value={deliverySettings.supportEmail}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  supportEmail: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+            />
+          </div>
+        </div>
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Hero Announcement Banner
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="e.g. Free Delivery above ৳2,500!"
-                            value={deliverySettings.heroAnnouncement || ""}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                heroAnnouncement: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
-                      </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Storefront Theme Preset
+            </label>
+            <select
+              value={
+                deliverySettings.storefrontThemePreset || "maveron-obsidian"
+              }
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  storefrontThemePreset:
+                    e.target.value === "maveron-ivory"
+                      ? "maveron-ivory"
+                      : "maveron-obsidian",
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none cursor-pointer ${ui.inputBg}`}
+            >
+              <option value="maveron-obsidian">
+                Obsidian Luxury (Dark)
+              </option>
+              <option value="maveron-ivory">
+                Ivory Editorial (Light)
+              </option>
+            </select>
+          </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Inside Mymensingh Charge (৳)
-                          </label>
-                          <input
-                            type="number"
-                            value={deliverySettings.insideMymensinghCharge}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                insideMymensinghCharge: Number(e.target.value),
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Hero Announcement Banner
+            </label>
+            <input
+              type="text"
+              placeholder="e.g. Free Delivery above ৳2,500!"
+              value={deliverySettings.heroAnnouncement || ""}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  heroAnnouncement: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+            />
+          </div>
+        </div>
+      </div>
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Outside Mymensingh Charge (৳)
-                          </label>
-                          <input
-                            type="number"
-                            value={deliverySettings.outsideMymensinghCharge}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                outsideMymensinghCharge: Number(e.target.value),
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
-                      </div>
+      {/* Group 2: Delivery Charges & Order Limits */}
+      <div className="space-y-3 pt-2 border-t border-inherit">
+        <p
+          className={`text-[11px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+        >
+          Delivery Charges &amp; Thresholds (৳)
+        </p>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Free Delivery Minimum Order (৳)
-                          </label>
-                          <input
-                            type="number"
-                            value={deliverySettings.freeDeliveryThreshold}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                freeDeliveryThreshold: Number(e.target.value),
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Inside Mymensingh
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={deliverySettings.insideMymensinghCharge}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  insideMymensinghCharge: Number(e.target.value),
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono tabular-nums outline-none ${ui.inputBg}`}
+            />
+          </div>
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Minimum Order Value (৳)
-                          </label>
-                          <input
-                            type="number"
-                            value={deliverySettings.minOrderAmount}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                minOrderAmount: Number(e.target.value),
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
-                      </div>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Outside Mymensingh
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={deliverySettings.outsideMymensinghCharge}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  outsideMymensinghCharge: Number(e.target.value),
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono tabular-nums outline-none ${ui.inputBg}`}
+            />
+          </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            bKash Number
-                          </label>
-                          <input
-                            type="text"
-                            value={deliverySettings.bkashNumber}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                bkashNumber: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3 py-2 text-sm font-mono outline-none ${ui.inputBg}`}
-                          />
-                        </div>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Free Delivery Min
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={deliverySettings.freeDeliveryThreshold}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  freeDeliveryThreshold: Number(e.target.value),
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono tabular-nums outline-none ${ui.inputBg}`}
+            />
+          </div>
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Nagad Number
-                          </label>
-                          <input
-                            type="text"
-                            value={deliverySettings.nagadNumber}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                nagadNumber: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3 py-2 text-sm font-mono outline-none ${ui.inputBg}`}
-                          />
-                        </div>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Min Order Value
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={deliverySettings.minOrderAmount}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  minOrderAmount: Number(e.target.value),
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono tabular-nums outline-none ${ui.inputBg}`}
+            />
+          </div>
+        </div>
+      </div>
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Rocket Number
-                          </label>
-                          <input
-                            type="text"
-                            value={deliverySettings.rocketNumber}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                rocketNumber: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3 py-2 text-sm font-mono outline-none ${ui.inputBg}`}
-                          />
-                        </div>
-                      </div>
+      {/* Group 3: Mobile Banking & Courier */}
+      <div className="space-y-3 pt-2 border-t border-inherit">
+        <p
+          className={`text-[11px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+        >
+          Mobile Banking &amp; Dispatch
+        </p>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Default Courier Partner
-                          </label>
-                          <select
-                            value={deliverySettings.defaultCourier}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                defaultCourier: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3 py-2 text-sm outline-none cursor-pointer ${ui.inputBg}`}
-                          >
-                            {COURIER_PARTNERS.map((cp) => (
-                              <option key={cp} value={cp}>
-                                {cp}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              bKash Number
+            </label>
+            <input
+              type="text"
+              value={deliverySettings.bkashNumber}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  bkashNumber: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono outline-none ${ui.inputBg}`}
+            />
+          </div>
 
-                        <div>
-                          <label
-                            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                          >
-                            Warehouse / Pickup Address
-                          </label>
-                          <input
-                            type="text"
-                            value={deliverySettings.warehouseAddress}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                warehouseAddress: e.target.value,
-                              }))
-                            }
-                            className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-                          />
-                        </div>
-                      </div>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Nagad Number
+            </label>
+            <input
+              type="text"
+              value={deliverySettings.nagadNumber}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  nagadNumber: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono outline-none ${ui.inputBg}`}
+            />
+          </div>
 
-                      <div className="flex flex-wrap items-center gap-5 pt-1">
-                        <label
-                          className={`flex items-center gap-2 text-xs font-semibold cursor-pointer ${ui.textSecondary}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={deliverySettings.codEnabled}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                codEnabled: e.target.checked,
-                              }))
-                            }
-                          />
-                          Cash on Delivery (COD) Active
-                        </label>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Rocket Number
+            </label>
+            <input
+              type="text"
+              value={deliverySettings.rocketNumber}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  rocketNumber: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono outline-none ${ui.inputBg}`}
+            />
+          </div>
+        </div>
 
-                        <label
-                          className={`flex items-center gap-2 text-xs font-semibold cursor-pointer ${ui.textSecondary}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={deliverySettings.maintenanceMode}
-                            onChange={(e) =>
-                              setDeliverySettings((prev) => ({
-                                ...prev,
-                                maintenanceMode: e.target.checked,
-                              }))
-                            }
-                          />
-                          Store Maintenance Notice
-                        </label>
-                      </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Default Courier Partner
+            </label>
+            <select
+              value={deliverySettings.defaultCourier}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  defaultCourier: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none cursor-pointer ${ui.inputBg}`}
+            >
+              {COURIER_PARTNERS.map((cp) => (
+                <option key={cp} value={cp}>
+                  {cp}
+                </option>
+              ))}
+            </select>
+          </div>
 
-                      <button
-                        type="submit"
-                        className={`px-5 py-2.5 rounded-xl text-sm cursor-pointer ${ui.primaryBtn}`}
-                      >
-                        Save &amp; Sync Store Settings
-                      </button>
-                    </form>
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Warehouse / Pickup Address
+            </label>
+            <input
+              type="text"
+              value={deliverySettings.warehouseAddress}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  warehouseAddress: e.target.value,
+                }))
+              }
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+            />
+          </div>
+        </div>
+      </div>
 
-                    <div
-                      className={`p-5 sm:p-6 rounded-2xl border space-y-4 ${ui.cardBg}`}
-                    >
-                      <h2 className={`text-lg font-bold ${ui.textPrimary}`}>
-                        Automation, Theme &amp; Quick Links
-                      </h2>
+      {/* Flags & Submit */}
+      <div className="pt-3 border-t border-inherit flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-4">
+          <label
+            className={`inline-flex items-center gap-2 text-xs font-semibold cursor-pointer ${ui.textSecondary}`}
+          >
+            <input
+              type="checkbox"
+              checked={deliverySettings.codEnabled}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  codEnabled: e.target.checked,
+                }))
+              }
+              className="rounded cursor-pointer"
+            />
+            Cash on Delivery (COD) Active
+          </label>
 
-                      <div
-                        className={`flex items-center justify-between p-3.5 rounded-xl border ${ui.subCardBg}`}
-                      >
-                        <div>
-                          <p
-                            className={`text-sm font-semibold ${ui.textPrimary}`}
-                          >
-                            Admin Appearance ({isDay ? "Day Mode" : "Night Mode"})
-                          </p>
-                          <p className={`text-xs ${ui.textMuted}`}>
-                            যেকোনো সময় সফট ডে বা ডার্ক নাইট মোডে সুইচ করুন।
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleToggleTheme}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-                        >
-                          {isDay ? (
-                            <>
-                              <Moon className="w-3.5 h-3.5" />
-                              Night Mode
-                            </>
-                          ) : (
-                            <>
-                              <Sun className="w-3.5 h-3.5 text-amber-300" />
-                              Day Mode
-                            </>
-                          )}
-                        </button>
-                      </div>
+          <label
+            className={`inline-flex items-center gap-2 text-xs font-semibold cursor-pointer px-2.5 py-1 rounded-lg border ${
+              deliverySettings.maintenanceMode
+                ? isDay
+                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                  : "bg-amber-950/60 text-amber-300 border-amber-800/60"
+                : `${ui.textSecondary} border-transparent`
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={deliverySettings.maintenanceMode}
+              onChange={(e) =>
+                setDeliverySettings((prev) => ({
+                  ...prev,
+                  maintenanceMode: e.target.checked,
+                }))
+              }
+              className="rounded cursor-pointer"
+            />
+            Store Maintenance Notice
+          </label>
+        </div>
 
-                      <div
-                        className={`flex items-center justify-between p-3.5 rounded-xl border ${ui.subCardBg}`}
-                      >
-                        <div>
-                          <p
-                            className={`text-sm font-semibold ${ui.textPrimary}`}
-                          >
-                            Auto Deduct Product Stock
-                          </p>
-                          <p className={`text-xs ${ui.textMuted}`}>
-                            অর্ডার Confirmed / Shipped / Delivered হলে স্টক অটোমেটিক কমবে।
-                          </p>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={autoDeductStock}
-                          onChange={(e) => setAutoDeductStock(e.target.checked)}
-                          className="w-4 h-4 cursor-pointer"
-                        />
-                      </div>
+        <button
+          type="submit"
+          className={`px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer shrink-0 ${ui.primaryBtn}`}
+        >
+          Save &amp; Sync Store Settings
+        </button>
+      </div>
+    </form>
 
-                      <div>
-                        <label
-                          className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
-                        >
-                          Packing Slip Footer Note
-                        </label>
-                        <input
-                          type="text"
-                          value={deliverySettings.slipFooterNote}
-                          onChange={(e) =>
-                            setDeliverySettings((prev) => ({
-                              ...prev,
-                              slipFooterNote: e.target.value,
-                            }))
-                          }
-                          className={`w-full border rounded-xl px-3.5 py-2 text-xs outline-none ${ui.inputBg}`}
-                        />
-                      </div>
+    {/* Right 5 Cols: Automation, Appearance & Navigation */}
+    <div
+      className={`xl:col-span-5 p-4 sm:p-5 rounded-xl border space-y-4 ${ui.cardBg}`}
+    >
+      <div className="pb-3 border-b border-inherit">
+        <h2 className={`text-base sm:text-lg font-bold ${ui.textPrimary}`}>
+          Automation, Theme &amp; Quick Links
+        </h2>
+        <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+          অ্যাডমিন ভিউ, ইনভেন্টরি অটোমেশন ও লাইভ স্টোর শর্টকাট।
+        </p>
+      </div>
 
-                      <div className="grid grid-cols-2 gap-3 pt-1">
-                        <Link
-                          href="/"
-                          className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between ${ui.secondaryBtn}`}
-                        >
-                          <span>{BRAND_NAME} Storefront</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </Link>
-                        <Link
-                          href="/track-order"
-                          className={`p-3 rounded-xl border text-xs font-semibold flex items-center justify-between ${ui.secondaryBtn}`}
-                        >
-                          <span>Public Order Tracking</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </Link>
-                      </div>
-                    </div>
-                  </div>
-                )}
+      <div
+        className={`flex items-center justify-between gap-3 p-3 rounded-xl border ${ui.subCardBg}`}
+      >
+        <div>
+          <p className={`text-xs sm:text-sm font-semibold ${ui.textPrimary}`}>
+            Admin Appearance ({isDay ? "Day Mode" : "Night Mode"})
+          </p>
+          <p className={`text-[11px] ${ui.textMuted}`}>
+            যেকোনো সময় সফট ডে বা ডার্ক নাইট মোডে সুইচ করুন।
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleToggleTheme}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer shrink-0 ${ui.secondaryBtn}`}
+        >
+          {isDay ? (
+            <>
+              <Moon className="w-3.5 h-3.5" />
+              Night Mode
+            </>
+          ) : (
+            <>
+              <Sun className="w-3.5 h-3.5 text-amber-300" />
+              Day Mode
+            </>
+          )}
+        </button>
+      </div>
+
+      <div
+        className={`flex items-center justify-between gap-3 p-3 rounded-xl border ${ui.subCardBg}`}
+      >
+        <div>
+          <p className={`text-xs sm:text-sm font-semibold ${ui.textPrimary}`}>
+            Auto Deduct Product Stock
+          </p>
+          <p className={`text-[11px] ${ui.textMuted}`}>
+            অর্ডার Confirmed / Shipped / Delivered হলে স্টক অটোমেটিক কমবে।
+          </p>
+        </div>
+        <input
+          type="checkbox"
+          checked={autoDeductStock}
+          onChange={(e) => setAutoDeductStock(e.target.checked)}
+          className="w-4 h-4 cursor-pointer shrink-0"
+        />
+      </div>
+
+      <div>
+        <label
+          className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+        >
+          Packing Slip Footer Note
+        </label>
+        <input
+          type="text"
+          value={deliverySettings.slipFooterNote}
+          onChange={(e) =>
+            setDeliverySettings((prev) => ({
+              ...prev,
+              slipFooterNote: e.target.value,
+            }))
+          }
+          className={`w-full border rounded-lg px-3 py-2 text-xs outline-none ${ui.inputBg}`}
+        />
+      </div>
+
+      <div className="space-y-2 pt-2 border-t border-inherit">
+        <p
+          className={`text-[11px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+        >
+          Live Storefront Links
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <Link
+            href="/"
+            className={`px-3 py-2.5 rounded-lg border text-xs font-semibold flex items-center justify-between ${ui.secondaryBtn}`}
+          >
+            <span>{BRAND_NAME} Storefront</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+          <Link
+            href="/track-order"
+            className={`px-3 py-2.5 rounded-lg border text-xs font-semibold flex items-center justify-between ${ui.secondaryBtn}`}
+          >
+            <span>Public Order Tracking</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      </div>
+    </div>
+  </div>
+)}
               </>
             )}
           </main>
 
           <footer
-            className={`mt-auto border-t px-4 sm:px-6 py-4 text-xs flex flex-col sm:flex-row items-center justify-between gap-2 ${ui.footerBg}`}
+            className={`mt-auto border-t px-4 sm:px-6 py-3.5 text-xs flex flex-col sm:flex-row items-center justify-between gap-2 ${ui.footerBg}`}
           >
             <p className={`font-semibold ${ui.textSecondary}`}>
               {deliverySettings.storeName || BRAND_NAME} — {BRAND_TAGLINE}
             </p>
-            <p className={ui.textMuted}>
+            <p className={`font-mono text-[11px] ${ui.textMuted}`}>
               © {new Date().getFullYear()}{" "}
               {deliverySettings.storeName || BRAND_NAME} • {SUPPORT_EMAIL}
             </p>
@@ -9586,788 +10458,1123 @@ const handleToggleStaffPermission = async (
         </div>
       </div>
 
+
       {/* ORDER DETAILS DRAWER / MODAL */}
-      {selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div
-            className={`border rounded-3xl shadow-xl w-full max-w-lg p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
-          >
-            <div
-              className={`flex items-center justify-between border-b pb-3 ${ui.divider}`}
+{selectedOrder && (
+  <div
+    className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-4"
+    onClick={() => setSelectedOrder(null)}
+  >
+    <div
+      className={`border rounded-xl shadow-xl w-full max-w-xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {/* Header */}
+      <div
+        className={`flex items-start justify-between gap-3 border-b pb-3 ${ui.divider}`}
+      >
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
             >
-              <div>
-                <p
-                  className={`text-[11px] font-semibold uppercase tracking-wider ${ui.textMuted}`}
-                >
-                  Order Details
-                </p>
-                <h3
-                  className={`text-base font-bold font-mono ${ui.textPrimary}`}
-                >
-                  #{selectedOrder._id}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedOrder(null)}
-                className={`p-1.5 rounded-lg cursor-pointer ${ui.navIdle}`}
+              Order Details
+            </span>
+            {selectedOrder.status && (
+              <span
+                className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded border ${ui.secondaryBtn}`}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {(() => {
-              const pay = extractPaymentInfo(selectedOrder.address);
-              const wallet = isWalletMethod(pay.method);
-              return (
-                <div className="space-y-3 text-xs sm:text-sm">
-                  <div
-                    className={`p-3 rounded-2xl border space-y-1 ${ui.subCardBg}`}
-                  >
-                    <p className={`font-bold ${ui.textPrimary}`}>
-                      {selectedOrder.customerName}
-                    </p>
-                    <p className={`font-mono ${ui.textSecondary}`}>
-                      {selectedOrder.phone}
-                    </p>
-                    <p className={ui.textMuted}>{selectedOrder.address}</p>
-                    {selectedOrder.courierTrackingCode && (
-                      <p className={`text-xs font-mono ${ui.textSecondary}`}>
-                        Courier: {selectedOrder.courierName || "Courier"} (
-                        {selectedOrder.courierTrackingCode})
-                      </p>
-                    )}
-                  </div>
-
-                  <div
-                    className={`p-3 rounded-2xl border flex items-center justify-between gap-2 ${ui.subCardBg}`}
-                  >
-                    <div>
-                      <p className={`text-xs ${ui.textMuted}`}>
-                        Payment Method
-                      </p>
-                      <p className={`font-bold ${ui.textPrimary}`}>
-                        {pay.method}
-                        {pay.trxId ? ` • TrxID: ${pay.trxId}` : ""}
-                      </p>
-                      {wallet && (
-                        <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
-                          Advance: ৳{pay.advancePaid} • COD Due: ৳
-                          {pay.codDue ?? selectedOrder.totalAmount}
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleTogglePaymentVerified(selectedOrder)
-                      }
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        selectedOrder.paymentVerified
-                          ? isDay
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
-                          : ui.secondaryBtn
-                      }`}
-                    >
-                      {selectedOrder.paymentVerified
-                        ? "Verified / Paid ✓"
-                        : "Mark Verified"}
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <p className={`text-xs font-semibold ${ui.textMuted}`}>
-                      Ordered Items
-                    </p>
-                    <div className={`divide-y border rounded-2xl ${ui.divider}`}>
-                      {selectedOrder.items?.map((line, i) => (
-                        <div
-                          key={`${line.name}-${i}`}
-                          className="p-2.5 flex items-center justify-between gap-2 text-xs"
-                        >
-                          <div>
-                            <p className={`font-semibold ${ui.textPrimary}`}>
-                              {line.name}
-                            </p>
-                            <p className={ui.textMuted}>
-                              {[line.size, line.color]
-                                .filter(Boolean)
-                                .join(" • ") || "Standard"}{" "}
-                              × {line.quantity}
-                            </p>
-                          </div>
-                          <span className={`font-bold ${ui.textPrimary}`}>
-                            ৳{(line.price * line.quantity).toLocaleString()}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2">
-                    <span className={`text-sm font-bold ${ui.textPrimary}`}>
-                      Grand Total: ৳
-                      {Number(selectedOrder.totalAmount).toLocaleString()}
-                    </span>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPackingSlipOrder(selectedOrder)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                        Slip
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyOrderSummary(selectedOrder)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs cursor-pointer ${ui.primaryBtn}`}
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                        Copy Summary
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })()}
+                {selectedOrder.status}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <h3
+              className={`text-sm sm:text-base font-bold font-mono truncate ${ui.textPrimary}`}
+            >
+              #{selectedOrder._id}
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(String(selectedOrder._id));
+              }}
+              className={`px-2 py-0.5 rounded border text-[10px] font-medium cursor-pointer ${ui.secondaryBtn}`}
+            >
+              Copy ID
+            </button>
           </div>
         </div>
-      )}
 
-      {/* PACKING SLIP PRINT MODAL */}
-      {packingSlipOrder && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div
-            id="packing-slip-print-area"
-            className="bg-white text-slate-900 border border-slate-300 rounded-3xl shadow-2xl w-full max-w-lg p-6 space-y-4 max-h-[92vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
-                  {BRAND_TAGLINE}
-                </p>
-                <h2 className="text-xl font-extrabold tracking-wider text-slate-950">
-                  {deliverySettings.storeName || BRAND_NAME}
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  {deliverySettings.warehouseAddress} •{" "}
-                  {deliverySettings.supportPhone}
-                </p>
-              </div>
+        <button
+          type="button"
+          aria-label="Close order details"
+          onClick={() => setSelectedOrder(null)}
+          className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${ui.secondaryBtn}`}
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
 
-              <div className="text-right">
-                <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-md border border-slate-300 bg-slate-100">
-                  PACKING SLIP
-                </span>
-                <p className="font-mono text-xs font-bold mt-1">
-                  #{packingSlipOrder._id.slice(-8).toUpperCase()}
-                </p>
-              </div>
-            </div>
+      {(() => {
+        const pay = extractPaymentInfo(selectedOrder.address);
+        const wallet = isWalletMethod(pay.method);
+        const totalItemsQty =
+          selectedOrder.items?.reduce(
+            (sum, item) => sum + (Number(item.quantity) || 0),
+            0
+          ) || 0;
 
-            {(() => {
-              const pay = extractPaymentInfo(packingSlipOrder.address);
-              const codCollectable =
-                pay.codDue !== null
-                  ? pay.codDue
-                  : packingSlipOrder.paymentVerified
-                  ? 0
-                  : Number(packingSlipOrder.totalAmount) || 0;
-
-              return (
-                <>
-                  <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-2xl border border-slate-200">
-                    <div>
-                      <p className="font-bold uppercase text-[10px] text-slate-500">
-                        Deliver To
-                      </p>
-                      <p className="font-bold text-sm text-slate-900 mt-0.5">
-                        {packingSlipOrder.customerName}
-                      </p>
-                      <p className="font-mono font-semibold text-slate-800">
-                        {packingSlipOrder.phone}
-                      </p>
-                      <p className="text-slate-600 mt-0.5">
-                        {pay.cleanStreet}
-                      </p>
-                    </div>
-
-                    <div className="text-right space-y-1">
-                      <p className="font-bold uppercase text-[10px] text-slate-500">
-                        Parcel &amp; Payment
-                      </p>
-                      <p className="font-semibold text-slate-800">
-                        {packingSlipOrder.courierName ||
-                          deliverySettings.defaultCourier}
-                      </p>
-                      {packingSlipOrder.courierTrackingCode && (
-                        <p className="font-mono text-[11px] font-bold text-slate-900">
-                          Tracking: {packingSlipOrder.courierTrackingCode}
-                        </p>
-                      )}
-                      <p className="text-slate-600">Method: {pay.method}</p>
-                      <p className="text-sm font-extrabold text-slate-950 pt-1">
-                        COD Due: ৳{codCollectable.toLocaleString()}
-                      </p>
-                    </div>
-                  </div>
-
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-300 text-slate-600">
-                        <th className="py-2 font-bold">Product</th>
-                        <th className="py-2 font-bold">Variant</th>
-                        <th className="py-2 font-bold text-center">Qty</th>
-                        <th className="py-2 font-bold text-right">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {packingSlipOrder.items?.map((line, i) => (
-                        <tr key={`${line.name}-${i}`}>
-                          <td className="py-2 font-semibold text-slate-900">
-                            {line.name}
-                          </td>
-                          <td className="py-2 text-slate-600">
-                            {[line.size, line.color]
-                              .filter(Boolean)
-                              .join(", ") || "Standard"}
-                          </td>
-                          <td className="py-2 text-center font-bold">
-                            {line.quantity}
-                          </td>
-                          <td className="py-2 text-right font-bold">
-                            ৳{(line.price * line.quantity).toLocaleString()}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <div className="border-t border-slate-300 pt-2.5 flex items-center justify-between text-xs">
-                    <span className="text-slate-600">
-                      Date: {formatDateTimeBD(packingSlipOrder.createdAt)}
-                    </span>
-                    <span className="text-sm font-extrabold text-slate-950">
-                      Invoice Total: ৳
-                      {Number(packingSlipOrder.totalAmount).toLocaleString()}
-                    </span>
-                  </div>
-
-                  <p className="text-[11px] text-center text-slate-500 border-t border-dashed border-slate-300 pt-2.5">
-                    {deliverySettings.slipFooterNote}
-                  </p>
-
-                  <div className="no-print flex items-center justify-end gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setPackingSlipOrder(null)}
-                      className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                    >
-                      Close
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => window.print()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      Print Packing Slip
-                    </button>
-                  </div>
-                </>
-              );
-            })()}
-          </div>
-        </div>
-      )}
-
-      {/* CUSTOMER HISTORY MODAL */}
-      {selectedCustomer && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div
-            className={`border rounded-3xl shadow-xl w-full max-w-lg p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
-          >
+        return (
+          <div className="space-y-3 text-xs">
+            {/* Customer & Delivery Info */}
             <div
-              className={`flex items-center justify-between border-b pb-3 ${ui.divider}`}
+              className={`p-3 rounded-lg border space-y-1.5 ${ui.subCardBg} ${ui.divider}`}
             >
-              <div>
-                <h3 className={`text-base font-bold ${ui.textPrimary}`}>
-                  {selectedCustomer.name}
-                </h3>
-                <p className={`text-xs font-mono ${ui.textMuted}`}>
-                  {selectedCustomer.phone} • {selectedCustomer.orderCount}{" "}
-                  orders • ৳{selectedCustomer.totalSpent.toLocaleString()}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className={`text-sm font-bold ${ui.textPrimary}`}>
+                  {selectedOrder.customerName}
                 </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedCustomerPhone(null)}
-                className={`p-1.5 rounded-lg cursor-pointer ${ui.navIdle}`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5">
-              {selectedCustomer.orders.map((ord) => (
-                <div
-                  key={ord._id}
-                  className={`p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs ${ui.subCardBg}`}
-                >
-                  <div>
-                    <p className={`font-mono font-semibold ${ui.textPrimary}`}>
-                      #{ord._id.slice(-6)} • {ord.status || "Pending"}
-                    </p>
-                    <p className={`mt-0.5 ${ui.textMuted}`}>
-                      {ord.items
-                        ?.map((i) => `${i.name} ×${i.quantity}`)
-                        .join(", ")}
-                    </p>
-                  </div>
-                  <span className={`font-bold ${ui.textPrimary}`}>
-                    ৳{Number(ord.totalAmount).toLocaleString()}
+                <div className="inline-flex items-center gap-1.5">
+                  <span className={`font-mono text-xs ${ui.textSecondary}`}>
+                    {selectedOrder.phone}
                   </span>
+                  {selectedOrder.phone && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(
+                          String(selectedOrder.phone)
+                        );
+                      }}
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer ${ui.secondaryBtn}`}
+                    >
+                      Copy
+                    </button>
+                  )}
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+              </div>
 
-      {/* USER ACTIVITY MODAL */}
-      {selectedUserActivity && selectedUserActivityDetails && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div
-            className={`border rounded-3xl shadow-xl w-full max-w-xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
-          >
+              <p className={`leading-relaxed ${ui.textMuted}`}>
+                {selectedOrder.address}
+              </p>
+
+              {selectedOrder.courierTrackingCode && (
+                <div
+                  className={`pt-1.5 mt-1.5 border-t flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] ${ui.divider} ${ui.textSecondary}`}
+                >
+                  <span>
+                    Courier: {selectedOrder.courierName || "Courier"} •{" "}
+                    {selectedOrder.courierTrackingCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(
+                        String(selectedOrder.courierTrackingCode)
+                      );
+                    }}
+                    className={`px-2 py-0.5 rounded border font-sans text-[10px] font-medium cursor-pointer ${ui.secondaryBtn}`}
+                  >
+                    Copy Tracking
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Payment & Verification */}
             <div
-              className={`flex items-center justify-between border-b pb-3 ${ui.divider}`}
+              className={`p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${ui.subCardBg} ${ui.divider}`}
+            >
+              <div className="space-y-0.5">
+                <p
+                  className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+                >
+                  Payment Details
+                </p>
+                <p className={`text-xs sm:text-sm font-bold ${ui.textPrimary}`}>
+                  {pay.method}
+                  {pay.trxId ? (
+                    <span className="font-mono font-semibold">
+                      {" "}
+                      • TrxID: {pay.trxId}
+                    </span>
+                  ) : null}
+                </p>
+                {wallet && (
+                  <p
+                    className={`text-[11px] font-mono tabular-nums ${ui.textMuted}`}
+                  >
+                    Advance: ৳{Number(pay.advancePaid || 0).toLocaleString()}{" "}
+                    • COD Due: ৳
+                    {Number(
+                      pay.codDue ?? selectedOrder.totalAmount
+                    ).toLocaleString()}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const nextStateLabel = selectedOrder.paymentVerified
+                    ? "unverify"
+                    : "mark as verified/paid";
+                  if (
+                    window.confirm(
+                      `Are you sure you want to ${nextStateLabel} payment for #${selectedOrder._id}?`
+                    )
+                  ) {
+                    void handleTogglePaymentVerified(selectedOrder);
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer shrink-0 ${
+                  selectedOrder.paymentVerified
+                    ? isDay
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-emerald-950/70 text-emerald-300 border-emerald-800/60"
+                    : ui.secondaryBtn
+                }`}
+              >
+                {selectedOrder.paymentVerified
+                  ? "Verified / Paid ✓"
+                  : "Mark Verified"}
+              </button>
+            </div>
+
+            {/* Ordered Items */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p
+                  className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+                >
+                  Ordered Items
+                </p>
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${ui.textMuted}`}
+                >
+                  {selectedOrder.items?.length || 0} SKU • {totalItemsQty} pcs
+                </span>
+              </div>
+
+              <div
+                className={`divide-y border rounded-lg overflow-hidden ${ui.divider}`}
+              >
+                {selectedOrder.items?.map((line, i) => (
+                  <div
+                    key={`${line.name}-${i}`}
+                    className="px-3 py-2 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className={`font-semibold truncate ${ui.textPrimary}`}>
+                        {line.name}
+                      </p>
+                      <p className={`text-[11px] ${ui.textMuted}`}>
+                        {[line.size, line.color].filter(Boolean).join(" • ") ||
+                          "Standard"}{" "}
+                        • ৳{Number(line.price).toLocaleString()} ×{" "}
+                        {line.quantity}
+                      </p>
+                    </div>
+                    <span
+                      className={`font-bold font-mono tabular-nums shrink-0 ${ui.textPrimary}`}
+                    >
+                      ৳{(line.price * line.quantity).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Total & Actions */}
+            <div
+              className={`pt-3 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${ui.divider}`}
             >
               <div>
                 <p
                   className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
                 >
-                  User Activity Report
+                  Grand Total
                 </p>
-                <h3 className={`text-base font-bold ${ui.textPrimary}`}>
-                  {selectedUserActivity.name} ({selectedUserActivity.email})
-                </h3>
-                <p className={`text-xs ${ui.textMuted}`}>
-                  Provider: {selectedUserActivity.provider.toUpperCase()} •
-                  Last Active:{" "}
-                  {formatDateTimeBD(selectedUserActivity.lastActiveAt)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedUserActivity(null)}
-                className={`p-1.5 rounded-lg cursor-pointer ${ui.navIdle}`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5 text-center">
-              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
-                <p className={`text-[11px] ${ui.textMuted}`}>Orders Placed</p>
-                <p className={`text-base font-bold ${ui.textPrimary}`}>
-                  {selectedUserActivityDetails.matchedOrders.length}
-                </p>
-              </div>
-              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
-                <p className={`text-[11px] ${ui.textMuted}`}>Total Spent</p>
-                <p className={`text-base font-bold text-emerald-400`}>
-                  ৳{selectedUserActivityDetails.totalSpent.toLocaleString()}
-                </p>
-              </div>
-              <div className={`p-3 rounded-2xl border ${ui.subCardBg}`}>
-                <p className={`text-[11px] ${ui.textMuted}`}>Reviews</p>
-                <p className={`text-base font-bold ${ui.textPrimary}`}>
-                  {selectedUserActivityDetails.matchedReviews.length}
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <p className={`text-xs font-bold ${ui.textSecondary}`}>
-                Activity History &amp; Logs
-              </p>
-              {selectedUserActivityDetails.matchedTimeline.length === 0 ? (
-                <p className={`text-xs py-4 text-center ${ui.textMuted}`}>
-                  এই ইউজারের অতিরিক্ত টাইমলাইন লগ নেই।
-                </p>
-              ) : (
-                <div
-                  className={`divide-y border rounded-2xl max-h-60 overflow-y-auto ${ui.divider}`}
+                <span
+                  className={`text-base font-bold font-mono tabular-nums ${ui.textPrimary}`}
                 >
-                  {selectedUserActivityDetails.matchedTimeline.map((log) => (
-                    <div
-                      key={log.id}
-                      className="p-2.5 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div>
-                        <span className="font-bold mr-1.5">[{log.type}]</span>
-                        <span className={ui.textSecondary}>{log.detail}</span>
-                      </div>
-                      <span className={`font-mono shrink-0 ${ui.textMuted}`}>
-                        {formatDateTimeBD(log.timestamp)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+                  ৳{Number(selectedOrder.totalAmount).toLocaleString()}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPackingSlipOrder(selectedOrder)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Print Slip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopyOrderSummary(selectedOrder)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${ui.primaryBtn}`}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Summary
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* EDIT PRODUCT MODAL */}
-      {editingProduct && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleSaveProductEdit}
-            className={`border rounded-3xl shadow-xl w-full max-w-lg p-5 sm:p-6 space-y-3.5 max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
-          >
-            <div
-              className={`flex items-center justify-between border-b pb-3 ${ui.divider}`}
-            >
-              <h3 className={`text-base font-bold ${ui.textPrimary}`}>
-                Edit Product
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditingProduct(null)}
-                className={`p-1.5 rounded-lg cursor-pointer ${ui.navIdle}`}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-1">
-              <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                Product Name
-              </label>
-              <input
-                type="text"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-                required
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                Category (Auto-syncs to Storefront)
-              </label>
-              <select
-                value={editSubCategory}
-                onChange={(e) => {
-                  const nextSub = e.target.value;
-                  setEditSubCategory(nextSub);
-                  if (
-                    deriveMainCategory(nextSub) === "fashion" &&
-                    isGarmentOrFootwearWithSizes(nextSub)
-                  ) {
-                    setEditSizesText(
-                      getDefaultSizesForSubCategory(nextSub).join(", ")
-                    );
-                  }
-                }}
-                className={`w-full border rounded-xl px-3 py-2 text-sm font-medium outline-none cursor-pointer ${ui.inputBg}`}
-              >
-                {STORE_SUBCATEGORIES.map((catLabel) => (
-                  <option key={catLabel} value={catLabel}>
-                    {catLabel}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              <div>
-                <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                  Price (৳)
-                </label>
-                <input
-                  type="number"
-                  value={editPrice}
-                  onChange={(e) => setEditPrice(e.target.value)}
-                  className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-                  required
-                />
-              </div>
-              <div>
-                <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                  Old Price
-                </label>
-                <input
-                  type="number"
-                  value={editOldPrice}
-                  onChange={(e) => setEditOldPrice(e.target.value)}
-                  className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-                />
-              </div>
-              <div>
-                <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                  Stock
-                </label>
-                <input
-                  type="number"
-                  value={editStock}
-                  onChange={(e) => setEditStock(e.target.value)}
-                  className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                  Badge
-                </label>
-                <input
-                  type="text"
-                  value={editBadge}
-                  onChange={(e) => setEditBadge(e.target.value)}
-                  className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-                />
-              </div>
-              {editCategory === "fashion" &&
-              isGarmentOrFootwearWithSizes(editSubCategory) ? (
-                <div>
-                  <label
-                    className={`block text-xs font-medium ${ui.textMuted}`}
-                  >
-                    {isFootwearSubCategory(editSubCategory)
-                      ? "Shoe Sizes (40, 41, 42...)"
-                      : "Sizes (M, L, XL...)"}
-                  </label>
-                  <input
-                    type="text"
-                    value={editSizesText}
-                    onChange={(e) => setEditSizesText(e.target.value)}
-                    className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-                  />
-                </div>
-              ) : editCategory === "gadget" ? (
-                <div>
-                  <label
-                    className={`block text-xs font-medium ${ui.textMuted}`}
-                  >
-                    Specs
-                  </label>
-                  <input
-                    type="text"
-                    value={editSpecs}
-                    onChange={(e) => setEditSpecs(e.target.value)}
-                    className={`w-full border rounded-xl px-3 py-2 text-sm outline-none ${ui.inputBg}`}
-                  />
-                </div>
-              ) : null}
-            </div>
-
-            <div
-              className={`space-y-1.5 border rounded-xl p-2.5 ${ui.subCardBg}`}
-            >
-              <label
-                className={`flex items-center gap-1.5 text-xs font-semibold ${ui.textSecondary}`}
-              >
-                <Palette className={`w-3.5 h-3.5 ${ui.textMuted}`} />
-                Available Colors
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Black, White, Silver"
-                value={editColorsText}
-                onChange={(e) => setEditColorsText(e.target.value)}
-                className={`w-full border rounded-lg px-3 py-1.5 text-sm outline-none ${ui.inputBg}`}
-              />
-              <div className="flex flex-wrap gap-1 pt-0.5">
-                {QUICK_COLOR_PRESETS.map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() =>
-                      setEditColorsText((prev) =>
-                        appendPresetToText(prev, preset)
-                      )
-                    }
-                    className={`text-[10px] font-medium border px-2 py-0.5 rounded-full cursor-pointer ${ui.secondaryBtn}`}
-                  >
-                    + {preset}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label
-                className={`block text-[11px] font-medium ${ui.textMuted}`}
-              >
-                Variant Stock Map (e.g. M:5, L:8, Black:4)
-              </label>
-              <input
-                type="text"
-                value={editVariantStockText}
-                onChange={(e) => setEditVariantStockText(e.target.value)}
-                className={`w-full border rounded-xl px-3 py-1.5 text-xs outline-none ${ui.inputBg}`}
-              />
-            </div>
-
-            <div
-              className={`border rounded-xl p-2.5 space-y-2 ${ui.subCardBg}`}
-            >
-              <label
-                className={`flex items-center gap-2 text-xs font-semibold cursor-pointer ${ui.textPrimary}`}
-              >
-                <input
-                  type="checkbox"
-                  checked={editFlashSaleEnabled}
-                  onChange={(e) => setEditFlashSaleEnabled(e.target.checked)}
-                />
-                Flash Sale Offer Active
-              </label>
-              {editFlashSaleEnabled && (
-                <input
-                  type="datetime-local"
-                  value={editFlashSaleEndsAt}
-                  onChange={(e) => setEditFlashSaleEndsAt(e.target.value)}
-                  className={`w-full border rounded-lg px-2.5 py-1.5 text-xs outline-none ${ui.inputBg}`}
-                />
-              )}
-            </div>
-
-            <div
-              className={`border rounded-2xl p-3 space-y-2.5 ${ui.subCardBg}`}
-            >
-              <div className="flex items-center justify-between">
-                <span
-                  className={`text-xs font-semibold flex items-center gap-1.5 ${ui.textPrimary}`}
-                >
-                  <Images className="w-3.5 h-3.5" />
-                  Product Photos ({editImagesList.length})
-                </span>
-                <input
-                  ref={editFileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => handleMultipleFilesChange(e, "edit")}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={processingImage}
-                  onClick={() => editFileInputRef.current?.click()}
-                  className={`inline-flex items-center gap-1 border px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-                >
-                  <Upload className="w-3 h-3" />
-                  {processingImage ? "Processing..." : "+ Add Photos"}
-                </button>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  placeholder="Paste image URL & click Add..."
-                  value={editImageUrlInput}
-                  onChange={(e) => setEditImageUrlInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddImageUrl("edit");
-                    }
-                  }}
-                  className={`flex-1 border rounded-xl px-3 py-1.5 text-xs outline-none ${ui.inputBg}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => handleAddImageUrl("edit")}
-                  className={`px-3 py-1.5 rounded-xl text-xs cursor-pointer ${ui.primaryBtn}`}
-                >
-                  Add
-                </button>
-              </div>
-
-              {editImagesList.length > 0 && (
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  {editImagesList.map((imgSrc, idx) => (
-                    <div
-                      key={`${imgSrc.slice(0, 24)}-${idx}`}
-                      className={`relative rounded-xl overflow-hidden border aspect-square ${ui.cardBg}`}
-                    >
-                      <img
-                        src={imgSrc}
-                        alt={`Edit preview ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                      />
-                      {idx === 0 ? (
-                        <span
-                          className={`absolute top-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded-md ${ui.primaryBtn}`}
-                        >
-                          Main
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleMakePrimaryImage(idx, "edit")}
-                          className="absolute bottom-1 left-1 bg-black/75 text-white text-[9px] font-medium px-1.5 py-0.5 rounded-md cursor-pointer"
-                        >
-                          Set Main
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveImageAt(idx, "edit")}
-                        aria-label="Remove photo"
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center shadow cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-1">
-              <label className={`block text-xs font-medium ${ui.textMuted}`}>
-                Description
-              </label>
-              <textarea
-                rows={2}
-                value={editDescription}
-                onChange={(e) => setEditDescription(e.target.value)}
-                className={`w-full border rounded-xl px-3.5 py-2 text-sm outline-none ${ui.inputBg}`}
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditingProduct(null)}
-                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savingEdit || processingImage}
-                className={`px-5 py-2 rounded-xl text-xs disabled:opacity-50 cursor-pointer ${ui.primaryBtn}`}
-              >
-                {savingEdit ? "Saving..." : "Save Changes"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+        );
+      })()}
     </div>
-  );
-}
+  </div>
+)}
 
-                
+{/* PACKING SLIP PRINT MODAL */}
+{packingSlipOrder && (
+  <div
+    className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-3 sm:p-4"
+    onClick={() => setPackingSlipOrder(null)}
+  >
+    <div
+      id="packing-slip-print-area"
+      onClick={(e) => e.stopPropagation()}
+      className="bg-white text-slate-900 border border-slate-300 rounded-xl shadow-xl w-full max-w-xl p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto"
+    >
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3.5">
+        <div className="space-y-0.5 min-w-0">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">
+            {BRAND_TAGLINE}
+          </p>
+          <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-slate-950">
+            {deliverySettings.storeName || BRAND_NAME}
+          </h2>
+          <p className="text-[11px] text-slate-600 leading-snug">
+            {[
+              deliverySettings.warehouseAddress,
+              deliverySettings.supportPhone,
+            ]
+              .filter(Boolean)
+              .join(" • ")}
+          </p>
+        </div>
+
+        <div className="text-right shrink-0 space-y-1">
+          <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border border-slate-300 bg-slate-100 text-slate-800">
+            PACKING SLIP
+          </span>
+          <p className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+            #{String(packingSlipOrder._id || "").slice(-8).toUpperCase()}
+          </p>
+          <p className="font-mono text-[10px] text-slate-500 tabular-nums">
+            {formatDateTimeBD(packingSlipOrder.createdAt)}
+          </p>
+        </div>
+      </div>
+
+      {(() => {
+        const pay = extractPaymentInfo(packingSlipOrder.address);
+        const codCollectable =
+          pay.codDue !== null
+            ? pay.codDue
+            : packingSlipOrder.paymentVerified
+            ? 0
+            : Number(packingSlipOrder.totalAmount) || 0;
+
+        const totalQty =
+          packingSlipOrder.items?.reduce(
+            (sum, item) => sum + (Number(item.quantity) || 0),
+            0
+          ) || 0;
+
+        return (
+          <>
+            {/* Recipient & Parcel Summary */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+              <div className="space-y-1">
+                <p className="font-bold uppercase tracking-wider text-[10px] text-slate-500">
+                  Deliver To
+                </p>
+                <p className="font-bold text-sm text-slate-950">
+                  {packingSlipOrder.customerName}
+                </p>
+                <p className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
+                  {packingSlipOrder.phone}
+                </p>
+                <p className="text-slate-600 leading-relaxed">
+                  {pay.cleanStreet || packingSlipOrder.address}
+                </p>
+              </div>
+
+              <div className="sm:text-right space-y-1 sm:border-l sm:border-slate-200 sm:pl-3">
+                <p className="font-bold uppercase tracking-wider text-[10px] text-slate-500">
+                  Parcel &amp; Payment
+                </p>
+                <p className="font-semibold text-slate-900">
+                  Courier:{" "}
+                  <span className="font-bold">
+                    {packingSlipOrder.courierName ||
+                      deliverySettings.defaultCourier}
+                  </span>
+                </p>
+                {packingSlipOrder.courierTrackingCode && (
+                  <p className="font-mono text-[11px] font-bold text-slate-900 tabular-nums">
+                    AWB/Trk: {packingSlipOrder.courierTrackingCode}
+                  </p>
+                )}
+                <p className="text-slate-700">
+                  Method: <span className="font-semibold">{pay.method}</span>
+                  {pay.trxId ? (
+                    <span className="font-mono text-[11px]">
+                      {" "}
+                      ({pay.trxId})
+                    </span>
+                  ) : null}
+                </p>
+                <div className="pt-1">
+                  <span className="text-[11px] font-semibold text-slate-600 mr-1.5">
+                    COD Collect:
+                  </span>
+                  <span className="text-sm font-extrabold font-mono text-slate-950 tabular-nums">
+                    ৳{Number(codCollectable).toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Line Items Table */}
+            <div className="border border-slate-200 rounded-lg overflow-hidden">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 uppercase tracking-wider text-[10px]">
+                    <th className="py-2 px-3 font-bold">Product</th>
+                    <th className="py-2 px-3 font-bold">Variant</th>
+                    <th className="py-2 px-3 font-bold text-center">Qty</th>
+                    <th className="py-2 px-3 font-bold text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {packingSlipOrder.items?.map((line, i) => (
+                    <tr key={`${line.name}-${i}`}>
+                      <td className="py-2 px-3 font-semibold text-slate-900">
+                        {line.name}
+                      </td>
+                      <td className="py-2 px-3 text-slate-600">
+                        {[line.size, line.color]
+                          .filter(Boolean)
+                          .join(" / ") || "Standard"}
+                      </td>
+                      <td className="py-2 px-3 text-center font-bold font-mono tabular-nums text-slate-900">
+                        {line.quantity}
+                      </td>
+                      <td className="py-2 px-3 text-right font-bold font-mono tabular-nums text-slate-900">
+                        ৳{(line.price * line.quantity).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Totals Row */}
+            <div className="border-t border-slate-300 pt-2.5 flex items-center justify-between text-xs">
+              <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+                Total Items: {packingSlipOrder.items?.length || 0} line(s) •{" "}
+                {totalQty} pcs
+              </span>
+              <span className="text-sm font-extrabold font-mono text-slate-950 tabular-nums">
+                Invoice Total: ৳
+                {Number(packingSlipOrder.totalAmount).toLocaleString()}
+              </span>
+            </div>
+
+            {/* Footer Note */}
+            {deliverySettings.slipFooterNote && (
+              <p className="text-[11px] text-center text-slate-500 border-t border-dashed border-slate-300 pt-2.5">
+                {deliverySettings.slipFooterNote}
+              </p>
+            )}
+
+            {/* Action Buttons */}
+            <div className="no-print flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPackingSlipOrder(null)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print Packing Slip
+              </button>
+            </div>
+          </>
+        );
+      })()}
+    </div>
+  </div>
+)}
+
+    {/* CUSTOMER HISTORY MODAL */}
+{selectedCustomer && (
+  <div
+    className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-4"
+    onClick={() => setSelectedCustomerPhone(null)}
+  >
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className={`border rounded-xl shadow-xl w-full max-w-xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
+    >
+      {/* Header */}
+      <div
+        className={`flex items-start justify-between gap-3 border-b pb-3 ${ui.divider}`}
+      >
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+            >
+              Customer History
+            </span>
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded border tabular-nums ${ui.secondaryBtn}`}
+            >
+              {selectedCustomer.orderCount} Orders
+            </span>
+          </div>
+
+          <h3
+            className={`text-base sm:text-lg font-bold truncate ${ui.textPrimary}`}
+          >
+            {selectedCustomer.name || "Customer"}
+          </h3>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className={`font-mono tabular-nums ${ui.textSecondary}`}>
+              {selectedCustomer.phone}
+            </span>
+            {selectedCustomer.phone && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(
+                    String(selectedCustomer.phone)
+                  );
+                }}
+                className={`px-1.5 py-0.5 rounded border text-[10px] font-medium cursor-pointer ${ui.secondaryBtn}`}
+              >
+                Copy Phone
+              </button>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          aria-label="Close customer history"
+          onClick={() => setSelectedCustomerPhone(null)}
+          className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${ui.secondaryBtn}`}
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Customer Metrics Strip */}
+      {(() => {
+        const orders = selectedCustomer.orders || [];
+        const totalSpent = Number(selectedCustomer.totalSpent || 0);
+        const avgOrder =
+          selectedCustomer.orderCount > 0
+            ? Math.round(totalSpent / selectedCustomer.orderCount)
+            : 0;
+
+        return (
+          <>
+            <div className="grid grid-cols-3 gap-2.5 text-xs">
+              <div
+                className={`p-2.5 rounded-lg border ${ui.subCardBg} ${ui.divider}`}
+              >
+                <p className={`text-[10px] font-semibold uppercase ${ui.textMuted}`}>
+                  Total Orders
+                </p>
+                <p
+                  className={`text-sm font-bold font-mono tabular-nums mt-0.5 ${ui.textPrimary}`}
+                >
+                  {selectedCustomer.orderCount}
+                </p>
+              </div>
+
+              <div
+                className={`p-2.5 rounded-lg border ${ui.subCardBg} ${ui.divider}`}
+              >
+                <p className={`text-[10px] font-semibold uppercase ${ui.textMuted}`}>
+                  Total Spent
+                </p>
+                <p
+                  className={`text-sm font-bold font-mono tabular-nums mt-0.5 ${ui.textPrimary}`}
+                >
+                  ৳{totalSpent.toLocaleString()}
+                </p>
+              </div>
+
+              <div
+                className={`p-2.5 rounded-lg border ${ui.subCardBg} ${ui.divider}`}
+              >
+                <p className={`text-[10px] font-semibold uppercase ${ui.textMuted}`}>
+                  Avg. Order
+                </p>
+                <p
+                  className={`text-sm font-bold font-mono tabular-nums mt-0.5 ${ui.textPrimary}`}
+                >
+                  ৳{avgOrder.toLocaleString()}
+                </p>
+              </div>
+            </div>
+
+            {/* Order History List */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <p
+                  className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+                >
+                  Past Orders ({orders.length})
+                </p>
+                {typeof setSelectedOrder === "function" && (
+                  <span className={`text-[10px] ${ui.textMuted}`}>
+                    Click an order to open details
+                  </span>
+                )}
+              </div>
+
+              {orders.length === 0 ? (
+                <div
+                  className={`p-6 text-center rounded-lg border text-xs ${ui.divider} ${ui.textMuted}`}
+                >
+                  No orders recorded for this customer.
+                </div>
+              ) : (
+                <div
+                  className={`border rounded-lg divide-y overflow-hidden ${ui.divider}`}
+                >
+                  {orders.map((ord) => {
+                    const ordWithMeta = ord as typeof ord & {
+                      createdAt?: string | Date;
+                      courierTrackingCode?: string;
+                      paymentVerified?: boolean;
+                    };
+
+                    const statusLabel = String(ord.status || "Pending");
+                    const isCancelled =
+                      statusLabel.toLowerCase().includes("cancel") ||
+                      statusLabel.toLowerCase().includes("return");
+                    const isCompleted =
+                      statusLabel.toLowerCase().includes("deliver") ||
+                      statusLabel.toLowerCase().includes("complete");
+
+                    return (
+                      <div
+                        key={ord._id}
+                        onClick={() => {
+                          if (typeof setSelectedOrder === "function") {
+                            setSelectedCustomerPhone(null);
+                            setSelectedOrder(ord);
+                          }
+                        }}
+                        className={`p-3 flex items-start justify-between gap-3 text-xs transition-colors ${
+                          typeof setSelectedOrder === "function"
+                            ? `cursor-pointer ${ui.hoverRow}`
+                            : ui.subCardBg
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`font-mono text-xs font-bold tabular-nums ${ui.textPrimary}`}
+                            >
+                              #{String(ord._id || "").slice(-8).toUpperCase()}
+                            </span>
+
+                            <span
+                              className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded border ${
+                                isCancelled
+                                  ? isDay
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : "bg-rose-950/60 text-rose-300 border-rose-800/60"
+                                  : isCompleted
+                                  ? isDay
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-emerald-950/60 text-emerald-300 border-emerald-800/60"
+                                  : ui.secondaryBtn
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
+
+                            {ordWithMeta.paymentVerified && (
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${
+                                  isDay
+                                    ? "bg-sky-50 text-sky-700 border-sky-200"
+                                    : "bg-sky-950/60 text-sky-300 border-sky-800/60"
+                                }`}
+                              >
+                                Paid
+                              </span>
+                            )}
+
+                            {ordWithMeta.createdAt && (
+                              <span
+                                className={`text-[11px] font-mono tabular-nums ${ui.textMuted}`}
+                              >
+                                {formatDateTimeBD(ordWithMeta.createdAt)}
+                              </span>
+                            )}
+                          </div>
+
+                          <p
+                            className={`text-xs leading-snug break-words ${ui.textSecondary}`}
+                          >
+                            {ord.items
+                              ?.map((i) => `${i.name} ×${i.quantity}`)
+                              .join(", ") || "—"}
+                          </p>
+
+                          {ordWithMeta.courierTrackingCode && (
+                            <p
+                              className={`text-[11px] font-mono tabular-nums ${ui.textMuted}`}
+                            >
+                              Tracking: {ordWithMeta.courierTrackingCode}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span
+                            className={`text-xs sm:text-sm font-bold font-mono tabular-nums ${ui.textPrimary}`}
+                          >
+                            ৳{Number(ord.totalAmount).toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        );
+      })()}
+    </div>
+  </div>
+)} 
+
+ {/* EDIT PRODUCT MODAL */}
+{editingProduct && (
+  <div
+    className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-4"
+    onClick={() => {
+      if (!savingEdit && !processingImage) {
+        setEditingProduct(null);
+      }
+    }}
+  >
+    <form
+      onSubmit={handleSaveProductEdit}
+      onClick={(e) => e.stopPropagation()}
+      className={`border rounded-xl shadow-xl w-full max-w-xl p-4 sm:p-5 space-y-3.5 max-h-[90vh] overflow-y-auto ${ui.cardBg}`}
+    >
+      {/* Header */}
+      <div
+        className={`flex items-start justify-between gap-3 border-b pb-3 ${ui.divider}`}
+      >
+        <div className="min-w-0">
+          <p
+            className={`text-[10px] font-bold uppercase tracking-wider ${ui.textMuted}`}
+          >
+            Catalog Editor
+          </p>
+          <h3
+            className={`text-base sm:text-lg font-bold truncate ${ui.textPrimary}`}
+          >
+            Edit Product
+          </h3>
+        </div>
+
+        <button
+          type="button"
+          aria-label="Close edit product modal"
+          disabled={savingEdit || processingImage}
+          onClick={() => setEditingProduct(null)}
+          className={`p-1.5 rounded-lg border cursor-pointer disabled:opacity-50 shrink-0 ${ui.secondaryBtn}`}
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Product Name & Category */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <label
+            className={`block text-xs font-medium ${ui.textSecondary}`}
+          >
+            Product Name
+          </label>
+          <input
+            type="text"
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+            className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+            required
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label
+            className={`block text-xs font-medium ${ui.textSecondary}`}
+          >
+            Category (Auto-syncs)
+          </label>
+          <select
+            value={editSubCategory}
+            onChange={(e) => {
+              const nextSub = e.target.value;
+              setEditSubCategory(nextSub);
+              if (
+                deriveMainCategory(nextSub) === "fashion" &&
+                isGarmentOrFootwearWithSizes(nextSub)
+              ) {
+                setEditSizesText(
+                  getDefaultSizesForSubCategory(nextSub).join(", ")
+                );
+              }
+            }}
+            className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-medium outline-none cursor-pointer ${ui.inputBg}`}
+          >
+            {STORE_SUBCATEGORIES.map((catLabel) => (
+              <option key={catLabel} value={catLabel}>
+                {catLabel}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Pricing & Inventory */}
+      <div className="grid grid-cols-3 gap-2.5">
+        <div>
+          <label
+            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+          >
+            Price (৳)
+          </label>
+          <input
+            type="number"
+            min={0}
+            value={editPrice}
+            onChange={(e) => setEditPrice(e.target.value)}
+            className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono tabular-nums outline-none ${ui.inputBg}`}
+            required
+          />
+        </div>
+
+        <div>
+          <label
+            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+          >
+            Old Price (৳)
+          </label>
+          <input
+            type="number"
+            min={0}
+            value={editOldPrice}
+            onChange={(e) => setEditOldPrice(e.target.value)}
+            className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono tabular-nums outline-none ${ui.inputBg}`}
+          />
+        </div>
+
+        <div>
+          <label
+            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+          >
+            Stock Qty
+          </label>
+          <input
+            type="number"
+            min={0}
+            value={editStock}
+            onChange={(e) => setEditStock(e.target.value)}
+            className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm font-mono tabular-nums outline-none ${ui.inputBg}`}
+          />
+        </div>
+      </div>
+
+      {/* Badge & Category-Specific Attributes */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label
+            className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+          >
+            Badge
+          </label>
+          <input
+            type="text"
+            placeholder="e.g. Hot, New, Save 15%"
+            value={editBadge}
+            onChange={(e) => setEditBadge(e.target.value)}
+            className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+          />
+        </div>
+
+        {editCategory === "fashion" &&
+        isGarmentOrFootwearWithSizes(editSubCategory) ? (
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              {isFootwearSubCategory(editSubCategory)
+                ? "Shoe Sizes (40, 41, 42...)"
+                : "Sizes (M, L, XL...)"}
+            </label>
+            <input
+              type="text"
+              value={editSizesText}
+              onChange={(e) => setEditSizesText(e.target.value)}
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+            />
+          </div>
+        ) : editCategory === "gadget" ? (
+          <div>
+            <label
+              className={`block text-xs font-medium mb-1 ${ui.textSecondary}`}
+            >
+              Specs
+            </label>
+            <input
+              type="text"
+              value={editSpecs}
+              onChange={(e) => setEditSpecs(e.target.value)}
+              className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* Colors & Presets */}
+      <div
+        className={`space-y-2 border rounded-lg p-3 ${ui.subCardBg} ${ui.divider}`}
+      >
+        <label
+          className={`flex items-center gap-1.5 text-xs font-semibold ${ui.textSecondary}`}
+        >
+          <Palette className={`w-3.5 h-3.5 ${ui.textMuted}`} />
+          Available Colors
+        </label>
+        <input
+          type="text"
+          placeholder="e.g. Black, White, Silver"
+          value={editColorsText}
+          onChange={(e) => setEditColorsText(e.target.value)}
+          className={`w-full border rounded-lg px-3 py-1.5 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+        />
+        <div className="flex flex-wrap gap-1.5 pt-0.5">
+          {QUICK_COLOR_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() =>
+                setEditColorsText((prev) => appendPresetToText(prev, preset))
+              }
+              className={`text-[11px] font-medium border px-2 py-0.5 rounded cursor-pointer ${ui.secondaryBtn}`}
+            >
+              + {preset}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Variant Stock Map & Flash Sale */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div
+          className={`border rounded-lg p-3 space-y-1.5 ${ui.subCardBg} ${ui.divider}`}
+        >
+          <label
+            className={`block text-[11px] font-semibold ${ui.textSecondary}`}
+          >
+            Variant Stock Map
+          </label>
+          <input
+            type="text"
+            placeholder="e.g. M:5, L:8, Black:4"
+            value={editVariantStockText}
+            onChange={(e) => setEditVariantStockText(e.target.value)}
+            className={`w-full border rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none ${ui.inputBg}`}
+          />
+          <p className={`text-[10px] ${ui.textMuted}`}>
+            Format: Variant:Qty separated by commas
+          </p>
+        </div>
+
+        <div
+          className={`border rounded-lg p-3 space-y-2 ${ui.subCardBg} ${ui.divider}`}
+        >
+          <label
+            className={`flex items-center gap-2 text-xs font-semibold cursor-pointer ${ui.textPrimary}`}
+          >
+            <input
+              type="checkbox"
+              checked={editFlashSaleEnabled}
+              onChange={(e) => setEditFlashSaleEnabled(e.target.checked)}
+              className="rounded cursor-pointer"
+            />
+            Flash Sale Offer Active
+          </label>
+          {editFlashSaleEnabled && (
+            <input
+              type="datetime-local"
+              value={editFlashSaleEndsAt}
+              onChange={(e) => setEditFlashSaleEndsAt(e.target.value)}
+              className={`w-full border rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none ${ui.inputBg}`}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Product Photos */}
+      <div
+        className={`border rounded-lg p-3 space-y-2.5 ${ui.subCardBg} ${ui.divider}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className={`text-xs font-semibold flex items-center gap-1.5 ${ui.textPrimary}`}
+          >
+            <Images className="w-3.5 h-3.5" />
+            Product Photos ({editImagesList.length})
+          </span>
+          <input
+            ref={editFileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={(e) => handleMultipleFilesChange(e, "edit")}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={processingImage}
+            onClick={() => editFileInputRef.current?.click()}
+            className={`inline-flex items-center gap-1 border px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50 ${ui.secondaryBtn}`}
+          >
+            <Upload className="w-3 h-3" />
+            {processingImage ? "Processing..." : "+ Add Photos"}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            placeholder="Paste image URL & click Add..."
+            value={editImageUrlInput}
+            onChange={(e) => setEditImageUrlInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                handleAddImageUrl("edit");
+              }
+            }}
+            className={`flex-1 border rounded-lg px-3 py-1.5 text-xs outline-none ${ui.inputBg}`}
+          />
+          <button
+            type="button"
+            onClick={() => handleAddImageUrl("edit")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${ui.primaryBtn}`}
+          >
+            Add
+          </button>
+        </div>
+
+        {editImagesList.length > 0 && (
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
+            {editImagesList.map((imgSrc, idx) => (
+              <div
+                key={`${imgSrc.slice(0, 24)}-${idx}`}
+                className={`relative rounded-lg overflow-hidden border aspect-square ${ui.cardBg} ${ui.divider}`}
+              >
+                <img
+                  src={imgSrc}
+                  alt={`Edit preview ${idx + 1}`}
+                  className="w-full h-full object-cover"
+                />
+                {idx === 0 ? (
+                  <span
+                    className={`absolute top-1 left-1 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${ui.primaryBtn}`}
+                  >
+                    Main
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleMakePrimaryImage(idx, "edit")}
+                    className="absolute bottom-1 left-1 bg-black/80 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded cursor-pointer"
+                  >
+                    Set Main
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleRemoveImageAt(idx, "edit")}
+                  aria-label="Remove photo"
+                  className="absolute top-1 right-1 w-5 h-5 rounded bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Description */}
+      <div className="space-y-1">
+        <label className={`block text-xs font-medium ${ui.textSecondary}`}>
+          Description
+        </label>
+        <textarea
+          rows={2}
+          value={editDescription}
+          onChange={(e) => setEditDescription(e.target.value)}
+          className={`w-full border rounded-lg px-3 py-2 text-xs sm:text-sm outline-none ${ui.inputBg}`}
+        />
+      </div>
+
+      {/* Footer Actions */}
+      <div
+        className={`flex items-center justify-end gap-2 pt-3 border-t ${ui.divider}`}
+      >
+        <button
+          type="button"
+          disabled={savingEdit || processingImage}
+          onClick={() => setEditingProduct(null)}
+          className={`px-3.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer disabled:opacity-50 ${ui.secondaryBtn}`}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={savingEdit || processingImage}
+          className={`px-4 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50 cursor-pointer ${ui.primaryBtn}`}
+        >
+          {savingEdit ? "Saving..." : "Save Changes"}
+        </button>
+      </div>
+    </form>
+  </div>
+)}
+  </div>
+      
+      );
+}

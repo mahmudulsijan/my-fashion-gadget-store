@@ -30,6 +30,7 @@ interface ProductCardProps {
   isHovered: boolean;
   selectedColor?: string;
   selectedSize?: string;
+  sizeError?: boolean;
   activeImage: string;
   viewMode: "grid" | "list";
   onHoverChange: (id: string | null) => void;
@@ -51,6 +52,7 @@ export default function ProductCard({
   isHovered,
   selectedColor,
   selectedSize,
+  sizeError = false,
   activeImage,
   viewMode,
   onHoverChange,
@@ -81,6 +83,8 @@ export default function ProductCard({
   const secondaryBtn = isLight
     ? "bg-zinc-100 hover:bg-zinc-200 text-zinc-800 border border-zinc-200"
     : "bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-800";
+
+  const showSizeHighlight = Boolean(sizeError && !selectedSize);
 
   return (
     <div
@@ -228,28 +232,46 @@ export default function ProductCard({
 
           {/* Compact Size Selector (if fashion sizes exist) */}
           {product.sizes && product.sizes.length > 0 && onSelectSize && (
-            <div className="flex items-center gap-1 pt-1 flex-wrap">
-              {product.sizes.slice(0, 4).map((sz) => {
-                const active = (selectedSize || product.sizes?.[0]) === sz;
-                return (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => onSelectSize(product.id, sz)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
-                      active
-                        ? isLight
-                          ? "bg-zinc-900 text-white border-zinc-900"
-                          : "bg-zinc-100 text-zinc-950 border-zinc-100"
-                        : isLight
-                        ? "bg-zinc-50 text-zinc-600 border-zinc-200 hover:border-zinc-400"
-                        : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:border-zinc-600"
-                    }`}
-                  >
-                    {sz}
-                  </button>
-                );
-              })}
+            <div
+              className={`mt-1 rounded-md p-1 transition ${
+                showSizeHighlight
+                  ? "ring-2 ring-red-500 bg-red-500/10"
+                  : ""
+              }`}
+            >
+              <div className="flex items-center gap-1 flex-wrap">
+                {product.sizes.slice(0, 4).map((sz) => {
+                  const active = selectedSize === sz;
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => onSelectSize(product.id, sz)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                        active
+                          ? isLight
+                            ? "bg-zinc-900 text-white border-zinc-900"
+                            : "bg-zinc-100 text-zinc-950 border-zinc-100"
+                          : showSizeHighlight
+                          ? isLight
+                            ? "bg-white text-red-700 border-red-400"
+                            : "bg-zinc-900 text-red-400 border-red-500/60"
+                          : isLight
+                          ? "bg-zinc-50 text-zinc-600 border-zinc-200 hover:border-zinc-400"
+                          : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:border-zinc-600"
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {showSizeHighlight && (
+                <p className="mt-1 text-[10px] font-semibold text-red-500">
+                  {lang === "bn" ? "সাইজ সিলেক্ট করুন" : "Select a size"}
+                </p>
+              )}
             </div>
           )}
 
