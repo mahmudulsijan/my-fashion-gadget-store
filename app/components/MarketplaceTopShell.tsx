@@ -270,20 +270,20 @@ export default function MarketplaceTopShell({
             : "bg-[#0E0E12]/95 border-zinc-800 text-zinc-100"
         }`}
       >
-        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-3 min-w-0">
+        <div className="max-w-7xl mx-auto px-2 sm:px-6 py-2 sm:py-3 flex items-center justify-between gap-1 sm:gap-3 min-w-0">
           {/* Left: Mobile Drawer Trigger + Brand Logo */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open categories"
-              className={`lg:hidden p-1.5 sm:p-2 rounded-lg border transition cursor-pointer ${
+              className={`lg:hidden h-8 w-8 rounded-lg border inline-flex items-center justify-center transition cursor-pointer ${
                 isLight
                   ? "border-zinc-200 hover:bg-zinc-100"
                   : "border-zinc-800 hover:bg-zinc-900"
               }`}
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-3.5 h-3.5" />
             </button>
 
             <button
@@ -291,21 +291,21 @@ export default function MarketplaceTopShell({
               onClick={() => onSelectCategory("all")}
               className="text-left cursor-pointer min-w-0"
             >
-              <span className="text-sm sm:text-xl font-black tracking-tight uppercase block truncate max-w-[92px] sm:max-w-none">
+              <span className="text-xs sm:text-xl font-black tracking-tight uppercase block truncate max-w-[74px] sm:max-w-none">
                 {brandName}
               </span>
             </button>
           </div>
 
-          {/* Center: Marketplace Search Bar + Language & Theme Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0 max-w-2xl">
+          {/* Center: Marketplace Search Bar + Compact Language & Theme Controls */}
+          <div className="flex items-center gap-1 sm:gap-2 flex-1 min-w-[96px] max-w-2xl">
             <div ref={searchContainerRef} className="relative flex-1 min-w-0">
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   triggerFullSearch();
                 }}
-                className={`flex items-center rounded-lg border overflow-hidden transition min-w-0 ${
+                className={`flex items-center h-8 sm:h-10 rounded-lg border overflow-hidden transition min-w-0 ${
                   isLight
                     ? "bg-zinc-50 border-zinc-300 focus-within:border-zinc-900"
                     : "bg-zinc-900 border-zinc-700 focus-within:border-zinc-400"
@@ -324,10 +324,8 @@ export default function MarketplaceTopShell({
                     onSearchChange(val);
                     setSearchDropdownOpen(val.trim().length > 0);
                   }}
-                  placeholder={
-                    lang === "bn" ? "পণ্য খুঁজুন..." : "Search products..."
-                  }
-                  className="w-full min-w-0 bg-transparent px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm outline-none"
+                  placeholder={lang === "bn" ? "খুঁজুন..." : "Search..."}
+                  className="w-full min-w-0 bg-transparent px-2 sm:px-3.5 h-full text-xs sm:text-sm outline-none"
                 />
 
                 {searchQuery && (
@@ -338,23 +336,23 @@ export default function MarketplaceTopShell({
                       setSearchDropdownOpen(false);
                     }}
                     aria-label="Clear search"
-                    className="px-1.5 sm:px-2 text-zinc-400 hover:text-zinc-600 cursor-pointer shrink-0"
+                    className="px-1 text-zinc-400 hover:text-zinc-600 cursor-pointer shrink-0"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3 h-3" />
                   </button>
                 )}
 
                 <button
                   type="submit"
                   aria-label="Search"
-                  className={`px-2.5 sm:px-4 py-2 sm:py-2.5 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                  className={`h-full px-2 sm:px-3.5 font-semibold text-xs flex items-center gap-1 transition cursor-pointer shrink-0 ${
                     isLight
                       ? "bg-zinc-900 text-white hover:bg-zinc-800"
                       : "bg-zinc-100 text-zinc-900 hover:bg-white"
                   }`}
                 >
                   <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  <span className="hidden sm:inline">
+                  <span className="hidden md:inline">
                     {lang === "bn" ? "খুঁজুন" : "Search"}
                   </span>
                 </button>
@@ -447,19 +445,19 @@ export default function MarketplaceTopShell({
               )}
             </div>
 
-            {/* Language & Day/Night Switch Buttons */}
+            {/* Compact Language & Day/Night Switch Buttons */}
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={onToggleLang}
                 aria-label="Toggle language"
-                className={`h-9 px-2 sm:px-2.5 rounded-lg border text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`h-8 sm:h-9 px-1.5 sm:px-2.5 rounded-lg border text-[10px] sm:text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
                   isLight
                     ? "border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-800"
                     : "border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
                 }`}
               >
-                {lang === "bn" ? "EN" : "বাংলা"}
+                {lang === "bn" ? "EN" : "বাং"}
               </button>
 
               <button
@@ -475,35 +473,35 @@ export default function MarketplaceTopShell({
                     ? "ডে মোড"
                     : "Day Mode"
                 }
-                className={`h-9 w-9 rounded-lg border inline-flex items-center justify-center transition cursor-pointer shrink-0 ${
+                className={`h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition cursor-pointer shrink-0 ${
                   isLight
                     ? "border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-800"
                     : "border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
                 }`}
               >
                 {isLight ? (
-                  <Moon className="w-4 h-4" />
+                  <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 ) : (
-                  <Sun className="w-4 h-4" />
+                  <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 )}
               </button>
             </div>
           </div>
 
-          {/* Right: Wishlist, Cart, Account */}
+          {/* Right: Wishlist, Compact Badge Cart, Account */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             {onOpenWishlist && (
               <button
                 type="button"
                 onClick={onOpenWishlist}
                 aria-label="Wishlist"
-                className={`relative p-1.5 sm:p-2 rounded-lg border transition cursor-pointer ${
+                className={`relative h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition cursor-pointer ${
                   isLight
                     ? "border-zinc-200 hover:bg-zinc-100"
                     : "border-zinc-800 hover:bg-zinc-900"
                 }`}
               >
-                <Heart className="w-4 h-4" />
+                <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 {mounted && wishlistCount > 0 && (
                   <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
                     {wishlistCount}
@@ -516,38 +514,40 @@ export default function MarketplaceTopShell({
               type="button"
               onClick={onOpenCart}
               aria-label="Shopping Cart"
-              className={`relative p-1.5 sm:px-3 sm:py-2 rounded-lg border flex items-center gap-1.5 transition cursor-pointer ${
+              className={`relative h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-lg border inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                 isLight
                   ? "border-zinc-200 hover:bg-zinc-100"
                   : "border-zinc-800 hover:bg-zinc-900"
               }`}
             >
-              <ShoppingBag className="w-4 h-4" />
+              <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span className="hidden md:inline text-xs font-semibold">
                 {lang === "bn" ? "কার্ট" : "Cart"}
               </span>
-              <span
-                className={`min-w-[16px] h-[16px] px-1 rounded text-[10px] font-bold flex items-center justify-center ${
-                  isLight
-                    ? "bg-zinc-900 text-white"
-                    : "bg-zinc-100 text-zinc-900"
-                }`}
-              >
-                {mounted ? cartCount : 0}
-              </span>
+              {mounted && cartCount > 0 && (
+                <span
+                  className={`absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-bold flex items-center justify-center shadow-xs ${
+                    isLight
+                      ? "bg-zinc-900 text-white"
+                      : "bg-zinc-100 text-zinc-900"
+                  }`}
+                >
+                  {cartCount}
+                </span>
+              )}
             </button>
 
             <button
               type="button"
               onClick={onOpenAccount}
               aria-label="Account"
-              className={`p-1.5 sm:px-3 sm:py-2 rounded-lg border flex items-center gap-1.5 transition cursor-pointer ${
+              className={`h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-lg border inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
                 isLight
                   ? "border-zinc-200 hover:bg-zinc-100"
                   : "border-zinc-800 hover:bg-zinc-900"
               }`}
             >
-              <User className="w-4 h-4" />
+              <User className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span className="hidden md:inline text-xs font-semibold max-w-[90px] truncate">
                 {mounted && isAuthenticated
                   ? customerName || (lang === "bn" ? "অ্যাকাউন্ট" : "Account")
