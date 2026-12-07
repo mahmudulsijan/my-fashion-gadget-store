@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Download, Smartphone, Share, MoreVertical, X, CheckCircle2 } from "lucide-react";
+import {
+  Download,
+  Smartphone,
+  Share,
+  MoreVertical,
+  X,
+  CheckCircle2,
+} from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -22,6 +29,8 @@ interface InstallAppModalProps {
   ctaClass: string;
   onNotify?: (msg: string) => void;
   apkHref?: string;
+  compact?: boolean;
+  buttonClassName?: string;
 }
 
 export default function InstallAppModal({
@@ -38,6 +47,8 @@ export default function InstallAppModal({
   ctaClass,
   onNotify,
   apkHref,
+  compact = false,
+  buttonClassName,
 }: InstallAppModalProps) {
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
@@ -96,7 +107,7 @@ export default function InstallAppModal({
         }
         return;
       } catch {
-        // প্রম্পট না চললে গাইড মোডাল খুলবে
+        // Fallback to modal guide if prompt is unavailable
       }
     }
     setIsModalOpen(true);
@@ -106,16 +117,28 @@ export default function InstallAppModal({
     return null;
   }
 
+  const defaultButtonClass = compact
+    ? `h-8 px-3.5 rounded-lg text-xs font-bold leading-none inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${pillBtnClass}`
+    : `inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${pillBtnClass}`;
+
   return (
     <>
       <button
         type="button"
         onClick={handleInstallTrigger}
-        className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition cursor-pointer ${pillBtnClass}`}
+        className={buttonClassName || defaultButtonClass}
       >
-        <Download className="w-4 h-4 shrink-0" />
+        <Download
+          className={compact ? "w-3.5 h-3.5 shrink-0" : "w-4 h-4 shrink-0"}
+        />
         <span>
-          {lang === "bn" ? "অ্যাপ ইনস্টল করুন" : "Install App"}
+          {compact
+            ? lang === "bn"
+              ? "অ্যাপ ইনস্টল"
+              : "Install App"
+            : lang === "bn"
+            ? "অ্যাপ ইনস্টল করুন"
+            : "Install App"}
         </span>
       </button>
 
@@ -140,7 +163,9 @@ export default function InstallAppModal({
                   }}
                 />
                 <div className="min-w-0">
-                  <h3 className={`text-base sm:text-lg font-bold truncate ${titleTextClass}`}>
+                  <h3
+                    className={`text-base sm:text-lg font-bold truncate ${titleTextClass}`}
+                  >
                     {lang === "bn"
                       ? `${brandName} অ্যাপ ইনস্টল গাইড`
                       : `Install ${brandName} App`}
@@ -167,14 +192,20 @@ export default function InstallAppModal({
             <div className="space-y-3">
               <div className={`rounded-xl p-3.5 space-y-2 ${surfaceAltClass}`}>
                 <div className="flex items-center gap-2">
-                  <Smartphone className={`w-4 h-4 shrink-0 ${titleTextClass}`} />
-                  <p className={`text-xs sm:text-sm font-bold ${titleTextClass}`}>
+                  <Smartphone
+                    className={`w-4 h-4 shrink-0 ${titleTextClass}`}
+                  />
+                  <p
+                    className={`text-xs sm:text-sm font-bold ${titleTextClass}`}
+                  >
                     {lang === "bn"
                       ? "Android (Chrome / Edge)"
                       : "Android (Chrome / Edge)"}
                   </p>
                 </div>
-                <ol className={`list-decimal pl-4 space-y-1 text-xs ${bodyTextClass}`}>
+                <ol
+                  className={`list-decimal pl-4 space-y-1 text-xs ${bodyTextClass}`}
+                >
                   <li>
                     {lang === "bn" ? (
                       <>
@@ -222,13 +253,17 @@ export default function InstallAppModal({
               <div className={`rounded-xl p-3.5 space-y-2 ${surfaceAltClass}`}>
                 <div className="flex items-center gap-2">
                   <Share className={`w-4 h-4 shrink-0 ${titleTextClass}`} />
-                  <p className={`text-xs sm:text-sm font-bold ${titleTextClass}`}>
+                  <p
+                    className={`text-xs sm:text-sm font-bold ${titleTextClass}`}
+                  >
                     {lang === "bn"
                       ? "iPhone / iPad (Safari)"
                       : "iPhone / iPad (Safari)"}
                   </p>
                 </div>
-                <ol className={`list-decimal pl-4 space-y-1 text-xs ${bodyTextClass}`}>
+                <ol
+                  className={`list-decimal pl-4 space-y-1 text-xs ${bodyTextClass}`}
+                >
                   <li>
                     {lang === "bn" ? (
                       <>
@@ -257,10 +292,14 @@ export default function InstallAppModal({
               </div>
 
               {apkHref && (
-                <div className={`rounded-xl p-3.5 flex items-center justify-between gap-3 ${surfaceAltClass}`}>
+                <div
+                  className={`rounded-xl p-3.5 flex items-center justify-between gap-3 ${surfaceAltClass}`}
+                >
                   <div className="min-w-0">
                     <p className={`text-xs font-bold ${titleTextClass}`}>
-                      {lang === "bn" ? "সরাসরি APK ফাইল" : "Direct Android APK"}
+                      {lang === "bn"
+                        ? "সরাসরি APK ফাইল"
+                        : "Direct Android APK"}
                     </p>
                     <p className={`text-[11px] truncate ${mutedTextClass}`}>
                       {lang === "bn"
@@ -280,9 +319,13 @@ export default function InstallAppModal({
             </div>
 
             <div className="flex items-center justify-between gap-3 pt-1">
-              <span className={`inline-flex items-center gap-1.5 text-[11px] ${mutedTextClass}`}>
+              <span
+                className={`inline-flex items-center gap-1.5 text-[11px] ${mutedTextClass}`}
+              >
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                {lang === "bn" ? "সম্পূর্ণ ফ্রি ও লাইটওয়েট" : "Free & instant access"}
+                {lang === "bn"
+                  ? "সম্পূর্ণ ফ্রি ও লাইটওয়েট"
+                  : "Free & instant access"}
               </span>
 
               <button

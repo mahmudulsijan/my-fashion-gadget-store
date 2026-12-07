@@ -4468,34 +4468,17 @@ const selectedWalletInfo =
                 : "Fast doorstep delivery across Bangladesh with COD, bKash, Nagad & Rocket."}
             </p>
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-  <button
-    type="button"
-    suppressHydrationWarning
-    onClick={() => jumpToCatalog({ sort: "discount" })}
-    className={`text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-lg shrink-0 transition cursor-pointer ${t.silverCta}`}
-  >
-    {isMounted && lang === "bn" ? "অফার দেখুন" : "Explore Deals"}
-  </button>
-
-  {isMounted && (
-    <InstallAppModal
-      brandName={BRAND_NAME}
-      logoSrc={LOGO_SRC}
-      lang={lang}
-      isLight={isLight}
-      pillBtnClass={t.pillBtn}
-      surfaceClass={t.surface}
-      surfaceAltClass={t.surfaceAlt}
-      titleTextClass={t.titleText}
-      bodyTextClass={t.bodyText}
-      mutedTextClass={t.mutedText}
-      ctaClass={t.silverCta}
-      onNotify={notify}
-    />
-  )}
-</div>
-</div>
-</div>
+            <button
+              type="button"
+              suppressHydrationWarning
+              onClick={() => jumpToCatalog({ sort: "discount" })}
+              className={`text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-lg shrink-0 transition cursor-pointer ${t.silverCta}`}
+            >
+              {isMounted && lang === "bn" ? "অফার দেখুন" : "Explore Deals"}
+            </button>
+          </div>
+          </div>
+          </div>
       </section>
 
       {/* Customer Reviews Section */}
