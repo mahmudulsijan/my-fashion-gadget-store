@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import MarketplaceTopShell from "./components/MarketplaceTopShell";
 import ProductCard from "./components/ProductCard";
+import InstallAppModal from "./components/InstallAppModal";
 import Link from "next/link";
 import {
   ShoppingBag,
@@ -4466,16 +4467,35 @@ const selectedWalletInfo =
                 ? "পার্সেল হাতে পেয়ে চেক করে মূল্য পরিশোধ করার সুবিধাসহ দ্রুত হোম ডেলিভারি।"
                 : "Fast doorstep delivery across Bangladesh with COD, bKash, Nagad & Rocket."}
             </p>
-          </div>
-          <button
-            type="button"
-            suppressHydrationWarning
-            onClick={() => jumpToCatalog({ sort: "discount" })}
-            className={`text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-lg shrink-0 transition cursor-pointer ${t.silverCta}`}
-          >
-            {isMounted && lang === "bn" ? "অফার দেখুন" : "Explore Deals"}
-          </button>
-        </div>
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+  <button
+    type="button"
+    suppressHydrationWarning
+    onClick={() => jumpToCatalog({ sort: "discount" })}
+    className={`text-xs sm:text-sm font-semibold px-5 py-2.5 rounded-lg shrink-0 transition cursor-pointer ${t.silverCta}`}
+  >
+    {isMounted && lang === "bn" ? "অফার দেখুন" : "Explore Deals"}
+  </button>
+
+  {isMounted && (
+    <InstallAppModal
+      brandName={BRAND_NAME}
+      logoSrc={LOGO_SRC}
+      lang={lang}
+      isLight={isLight}
+      pillBtnClass={t.pillBtn}
+      surfaceClass={t.surface}
+      surfaceAltClass={t.surfaceAlt}
+      titleTextClass={t.titleText}
+      bodyTextClass={t.bodyText}
+      mutedTextClass={t.mutedText}
+      ctaClass={t.silverCta}
+      onNotify={notify}
+    />
+  )}
+</div>
+</div>
+</div>
       </section>
 
       {/* Customer Reviews Section */}
