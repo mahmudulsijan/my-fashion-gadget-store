@@ -19,6 +19,8 @@ import {
   Share,
   MoreVertical,
   CheckCircle2,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -82,6 +84,35 @@ interface MarketplaceTopShellProps {
   onShopNowClick?: (targetCategory?: string) => void;
 }
 
+function readFallbackCartCount(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const keys = ["maveron_cart", "cart", "cartItems", "shopping-cart"];
+    for (const key of keys) {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.items)
+          ? parsed.items
+          : [];
+      if (list.length > 0) {
+        return list.reduce(
+          (acc: number, item: { quantity?: number; qty?: number }) => {
+            const q = Number(item?.quantity ?? item?.qty ?? 1);
+            return acc + (Number.isFinite(q) && q > 0 ? q : 1);
+          },
+          0
+        );
+      }
+    }
+  } catch {
+    // Ignore storage parse errors
+  }
+  return 0;
+}
+
 export default function MarketplaceTopShell({
   brandName,
   supportPhone = "01533919648",
@@ -112,6 +143,8 @@ export default function MarketplaceTopShell({
   const [activeSlide, setActiveSlide] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const [mobileSearchExpanded, setMobileSearchExpanded] = useState(false);
+  const [fallbackCartCount, setFallbackCartCount] = useState(0);
 
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
@@ -119,19 +152,28 @@ export default function MarketplaceTopShell({
   const [isInstalledApp, setIsInstalledApp] = useState(false);
 
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const topCartBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const currentSlide = heroSlides[activeSlide] || heroSlides[0];
-  const safeCartCount = Number.isFinite(Number(cartCount))
+  const propCartCount = Number.isFinite(Number(cartCount))
     ? Math.max(0, Number(cartCount))
     : 0;
+  const effectiveCartCount =
+    propCartCount > 0 ? propCartCount : fallbackCartCount;
   const safeWishlistCount = Number.isFinite(Number(wishlistCount))
     ? Math.max(0, Number(wishlistCount))
     : 0;
 
   useEffect(() => {
     setMounted(true);
+    setFallbackCartCount(readFallbackCartCount());
 
     if (typeof window === "undefined") return;
+
+    const syncCart = () => setFallbackCartCount(readFallbackCartCount());
+    window.addEventListener("storage", syncCart);
+    window.addEventListener("maveron:cart-updated", syncCart);
 
     const standalone =
       window.matchMedia("(display-mode: standalone)").matches ||
@@ -155,6 +197,8 @@ export default function MarketplaceTopShell({
     window.addEventListener("appinstalled", handleAppInstalled);
 
     return () => {
+      window.removeEventListener("storage", syncCart);
+      window.removeEventListener("maveron:cart-updated", syncCart);
       window.removeEventListener(
         "beforeinstallprompt",
         handleBeforeInstallPrompt
@@ -181,6 +225,16 @@ export default function MarketplaceTopShell({
     if (onSearchSubmit) {
       onSearchSubmit();
     }
+  };
+
+  const handleToggleMobileSearch = () => {
+    setMobileSearchExpanded((prev) => {
+      const next = !prev;
+      if (next) {
+        setTimeout(() => searchInputRef.current?.focus(), 0);
+      }
+      return next;
+    });
   };
 
   const handleShopNow = (targetCategory?: string) => {
@@ -215,9 +269,38 @@ export default function MarketplaceTopShell({
     setInstallModalOpen(true);
   };
 
-  const handleCartClick = () => {
+  const handleCartClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
     if (onOpenCart) {
-      onOpenCart();
+      try {
+        onOpenCart();
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("maveron:open-cart"));
+
+      // বটম নেভিগেশন বারের Cart বাটন খুঁজে পেলে (নিজের বাটন বাদে) সেটায় ক্লিক ফায়ার করবে
+      const buttons = Array.from(document.querySelectorAll("button, a"));
+      const bottomCartTrigger = buttons.find((el) => {
+        if (el === topCartBtnRef.current) return false;
+        const rect = el.getBoundingClientRect();
+        const isBottomArea = rect.top > window.innerHeight * 0.65;
+        const label = (
+          el.getAttribute("aria-label") ||
+          el.textContent ||
+          ""
+        ).toLowerCase();
+        return isBottomArea && (label.includes("cart") || label.includes("কার্ট"));
+      }) as HTMLElement | undefined;
+
+      if (bottomCartTrigger) {
+        bottomCartTrigger.click();
+      }
     }
   };
 
@@ -232,6 +315,10 @@ export default function MarketplaceTopShell({
   };
 
   const dialHref = `tel:${supportPhone.replace(/[^+\d]/g, "")}`;
+
+  const singleBtnClass = isLight
+    ? "border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-900"
+    : "border-zinc-800 bg-[#0E0E12] hover:bg-zinc-900 text-zinc-100";
 
   return (
     <div className="w-full max-w-full overflow-x-clip">
@@ -284,18 +371,18 @@ export default function MarketplaceTopShell({
             : "bg-[#0E0E12]/95 border-zinc-800 text-zinc-100"
         }`}
       >
-        <div className="max-w-7xl mx-auto px-2 sm:px-6 py-2 sm:py-3 flex items-center justify-between gap-1 sm:gap-3 min-w-0">
-          {/* Left: Mobile Drawer Trigger + Brand Logo */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        <div className="max-w-7xl mx-auto px-2 sm:px-6 py-2 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-3 min-w-0">
+          {/* Left: Mobile Drawer Trigger + Plain Brand Text */}
+          <div
+            className={`flex items-center gap-1.5 sm:gap-2 shrink-0 ${
+              mobileSearchExpanded ? "hidden sm:flex" : "flex"
+            }`}
+          >
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open categories"
-              className={`lg:hidden h-8 w-8 rounded-lg border inline-flex items-center justify-center transition cursor-pointer ${
-                isLight
-                  ? "border-zinc-200 hover:bg-zinc-100"
-                  : "border-zinc-800 hover:bg-zinc-900"
-              }`}
+              className={`lg:hidden h-8 w-8 rounded-lg border inline-flex items-center justify-center transition cursor-pointer ${singleBtnClass}`}
             >
               <Menu className="w-3.5 h-3.5" />
             </button>
@@ -303,16 +390,22 @@ export default function MarketplaceTopShell({
             <button
               type="button"
               onClick={() => onSelectCategory("all")}
-              className="text-left cursor-pointer min-w-0"
+              className="text-left cursor-pointer min-w-0 py-1"
             >
-              <span className="text-xs sm:text-xl font-black tracking-tight uppercase block truncate max-w-[74px] sm:max-w-none">
+              <span className="text-xs sm:text-xl font-black tracking-tight uppercase block truncate max-w-[78px] sm:max-w-none">
                 {brandName}
               </span>
             </button>
           </div>
 
-          {/* Center: Marketplace Search Bar + Compact Language & Theme Controls */}
-          <div className="flex items-center gap-1 sm:gap-2 flex-1 min-w-[96px] max-w-2xl">
+          {/* Center: Search Bar + Mobile Expand/Shrink Toggle */}
+          <div
+            className={`flex items-center gap-1 min-w-0 ${
+              mobileSearchExpanded
+                ? "flex-1 max-w-full"
+                : "w-auto sm:flex-1 sm:max-w-2xl"
+            }`}
+          >
             <div ref={searchContainerRef} className="relative flex-1 min-w-0">
               <form
                 onSubmit={(e) => {
@@ -326,6 +419,7 @@ export default function MarketplaceTopShell({
                 }`}
               >
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={searchQuery}
                   onFocus={() => {
@@ -339,7 +433,11 @@ export default function MarketplaceTopShell({
                     setSearchDropdownOpen(val.trim().length > 0);
                   }}
                   placeholder={lang === "bn" ? "খুঁজুন..." : "Search..."}
-                  className="w-full min-w-0 bg-transparent px-2 sm:px-3.5 h-full text-xs sm:text-sm outline-none"
+                  className={`min-w-0 bg-transparent h-full text-xs sm:text-sm outline-none ${
+                    mobileSearchExpanded
+                      ? "w-24 xs:w-32 sm:w-full px-2 sm:px-3.5"
+                      : "w-0 sm:w-full px-0 sm:px-3.5"
+                  }`}
                 />
 
                 {searchQuery && (
@@ -357,9 +455,23 @@ export default function MarketplaceTopShell({
                 )}
 
                 <button
-                  type="submit"
+                  type={mobileSearchExpanded ? "submit" : "button"}
+                  onClick={() => {
+                    if (
+                      typeof window !== "undefined" &&
+                      window.innerWidth < 640 &&
+                      !mobileSearchExpanded
+                    ) {
+                      handleToggleMobileSearch();
+                    } else if (
+                      typeof window !== "undefined" &&
+                      window.innerWidth >= 640
+                    ) {
+                      triggerFullSearch();
+                    }
+                  }}
                   aria-label="Search"
-                  className={`h-full px-2 sm:px-3.5 font-semibold text-xs flex items-center gap-1 transition cursor-pointer shrink-0 ${
+                  className={`h-full px-2 sm:px-3.5 font-semibold text-xs flex items-center justify-center gap-1 transition cursor-pointer shrink-0 ${
                     isLight
                       ? "bg-zinc-900 text-white hover:bg-zinc-800"
                       : "bg-zinc-100 text-zinc-900 hover:bg-white"
@@ -461,61 +573,69 @@ export default function MarketplaceTopShell({
               )}
             </div>
 
-            {/* Compact Language & Day/Night Switch Buttons */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={onToggleLang}
-                aria-label="Toggle language"
-                className={`h-8 sm:h-9 px-1.5 sm:px-2.5 rounded-lg border text-[10px] sm:text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                  isLight
-                    ? "border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-800"
-                    : "border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
-                }`}
-              >
-                {lang === "bn" ? "EN" : "বাং"}
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label="Toggle day or night theme"
-                title={
-                  isLight
-                    ? lang === "bn"
-                      ? "নাইট মোড"
-                      : "Night Mode"
-                    : lang === "bn"
-                    ? "ডে মোড"
-                    : "Day Mode"
-                }
-                className={`h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition cursor-pointer shrink-0 ${
-                  isLight
-                    ? "border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-800"
-                    : "border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-200"
-                }`}
-              >
-                {isLight ? (
-                  <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                ) : (
-                  <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                )}
-              </button>
-            </div>
+            {/* Mobile Search Expand / Shrink Toggle */}
+            <button
+              type="button"
+              onClick={handleToggleMobileSearch}
+              aria-label="Resize search bar"
+              title={
+                mobileSearchExpanded
+                  ? lang === "bn"
+                    ? "সার্চ ছোট করুন"
+                    : "Shrink search"
+                  : lang === "bn"
+                    ? "সার্চ বড় করুন"
+                    : "Expand search"
+              }
+              className={`sm:hidden h-8 w-7 rounded-lg border inline-flex items-center justify-center transition cursor-pointer shrink-0 ${singleBtnClass}`}
+            >
+              {mobileSearchExpanded ? (
+                <Minimize2 className="w-3 h-3" />
+              ) : (
+                <Maximize2 className="w-3 h-3" />
+              )}
+            </button>
           </div>
 
-          {/* Right: Wishlist, Compact Badge Cart, Account */}
+          {/* Right: Separate Action Buttons */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleLang}
+              aria-label="Toggle language"
+              className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg border text-[10px] sm:text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${singleBtnClass}`}
+            >
+              {lang === "bn" ? "EN" : "বাং"}
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label="Toggle day or night theme"
+              title={
+                isLight
+                  ? lang === "bn"
+                    ? "নাইট মোড"
+                    : "Night Mode"
+                  : lang === "bn"
+                    ? "ডে মোড"
+                    : "Day Mode"
+              }
+              className={`h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition cursor-pointer shrink-0 ${singleBtnClass}`}
+            >
+              {isLight ? (
+                <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              ) : (
+                <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              )}
+            </button>
+
             {onOpenWishlist && (
               <button
                 type="button"
                 onClick={onOpenWishlist}
                 aria-label="Wishlist"
-                className={`relative h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition cursor-pointer ${
-                  isLight
-                    ? "border-zinc-200 hover:bg-zinc-100"
-                    : "border-zinc-800 hover:bg-zinc-900"
-                }`}
+                className={`relative h-8 w-8 sm:h-9 sm:w-9 rounded-lg border inline-flex items-center justify-center transition cursor-pointer shrink-0 ${singleBtnClass}`}
               >
                 <Heart className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 {mounted && safeWishlistCount > 0 && (
@@ -527,29 +647,26 @@ export default function MarketplaceTopShell({
             )}
 
             <button
+              ref={topCartBtnRef}
               type="button"
               onClick={handleCartClick}
               aria-label="Shopping Cart"
-              className={`relative h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-lg border inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                isLight
-                  ? "border-zinc-200 hover:bg-zinc-100"
-                  : "border-zinc-800 hover:bg-zinc-900"
-              }`}
+              className={`relative h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-lg border inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 ${singleBtnClass}`}
             >
               <ShoppingBag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="hidden md:inline text-xs font-semibold">
                 {lang === "bn" ? "কার্ট" : "Cart"}
               </span>
-              {mounted && safeCartCount > 0 && (
+              {effectiveCartCount > 0 && (
                 <span
                   data-testid="top-cart-badge"
-                  className={`absolute -top-1.5 -right-1.5 z-10 min-w-[17px] h-[17px] px-1 rounded-full text-[9px] font-bold leading-none flex items-center justify-center ring-2 ${
+                  className={`absolute -top-1.5 -right-1.5 z-20 min-w-[17px] h-[17px] px-1 rounded-full text-[9px] font-bold leading-none flex items-center justify-center ring-2 ${
                     isLight
                       ? "bg-zinc-900 text-white ring-white"
                       : "bg-zinc-100 text-zinc-900 ring-[#0E0E12]"
                   }`}
                 >
-                  {safeCartCount}
+                  {effectiveCartCount}
                 </span>
               )}
             </button>
@@ -558,19 +675,15 @@ export default function MarketplaceTopShell({
               type="button"
               onClick={onOpenAccount}
               aria-label="Account"
-              className={`h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-lg border inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                isLight
-                  ? "border-zinc-200 hover:bg-zinc-100"
-                  : "border-zinc-800 hover:bg-zinc-900"
-              }`}
+              className={`h-8 w-8 sm:h-9 sm:w-auto sm:px-3 rounded-lg border inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 ${singleBtnClass}`}
             >
               <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="hidden md:inline text-xs font-semibold max-w-[90px] truncate">
                 {mounted && isAuthenticated
                   ? customerName || (lang === "bn" ? "অ্যাকাউন্ট" : "Account")
                   : lang === "bn"
-                  ? "লগইন"
-                  : "Sign In"}
+                    ? "লগইন"
+                    : "Sign In"}
               </span>
             </button>
           </div>
