@@ -1,39 +1,36 @@
 import type { MetadataRoute } from "next";
 import mongoose from "mongoose";
 
+export const dynamic = "force-dynamic";
+
 const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL || "https://maveron-store.vercel.app"
 ).replace(/\/+$/, "");
 
 interface SitemapProduct {
   _id?: unknown;
-  slug?: string;
-  title?: string;
   updatedAt?: Date | string;
   createdAt?: Date | string;
-}
-
-function toSlug(input: string): string {
-  return input
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
 }
 
 async function getProductsForSitemap(): Promise<SitemapProduct[]> {
   try {
     const mongoUri = process.env.MONGODB_URI;
-    if (!mongoUri) return [];
+    if (!mongoUri) {
+      console.warn("Sitemap warning: MONGODB_URI is not set");
+      return [];
+    }
 
     if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(mongoUri);
+      await mongoose.connect(mongoUri, {
+        serverSelectionTimeoutMS: 5000,
+      });
     }
 
     const db = mongoose.connection.db;
     if (!db) return [];
 
-    // আপনার কালেকশনে draft/hidden ফিল্ড থাকলে এখানে ফিল্টার যোগ করতে পারেন
+    // আপনার কালেকশনে hidden/draft বা active ফিল্ড থাকলে প্রয়োজন অনুযায়ী কোয়েরি ফিল্টার যুক্ত করুন
     const products = await db
       .collection("products")
       .find(
@@ -41,13 +38,12 @@ async function getProductsForSitemap(): Promise<SitemapProduct[]> {
         {
           projection: {
             _id: 1,
-            slug: 1,
-            title: 1,
             updatedAt: 1,
             createdAt: 1,
           },
         }
       )
+      .maxTimeMS(5000)
       .toArray();
 
     return products as SitemapProduct[];
@@ -73,16 +69,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       const id = item._id ? String(item._id) : "";
       if (!id) return null;
 
-      // slug থাকলে slug, না থাকলে title থেকে slug বানিয়ে শেষে short id জুড়ে দেওয়া যায়
-      // সতর্কতা: `/product/[id]` রাউট যদি শুধু ObjectId দিয়ে কাজ করে, তবে `/product/${id}`-ই রাখুন
-      const cleanSlug = item.slug
-        ? toSlug(item.slug)
-        : item.title
-          ? `${toSlug(item.title)}-${id.slice(-6)}`
-          : id;
-
-      const routeSegment = item.slug || item.title ? cleanSlug : id;
-
       const rawDate = item.updatedAt || item.createdAt;
       const parsedDate = rawDate ? new Date(rawDate) : undefined;
       const validDate =
@@ -91,7 +77,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           : undefined;
 
       return {
-        url: `${SITE_URL}/product/${encodeURIComponent(routeSegment)}`,
+        url: `${SITE_URL}/product/${encodeURIComponent(id)}`,
         ...(validDate ? { lastModified: validDate } : {}),
         changeFrequency: "weekly" as const,
         priority: 0.8,
