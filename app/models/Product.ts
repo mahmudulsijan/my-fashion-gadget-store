@@ -37,14 +37,11 @@ const ProductSchema = new Schema<IProduct>(
   { timestamps: true }
 );
 
-// Dev/HMR পরিবেশে পুরনো ক্যাশড মডেল এড়াতে
-if (mongoose.models.Product) {
-  delete mongoose.models.Product;
-}
+ProductSchema.index({ createdAt: -1 });
+ProductSchema.index({ category: 1, createdAt: -1 });
 
-const Product: Model<IProduct> = mongoose.model<IProduct>(
-  "Product",
-  ProductSchema
-);
+const Product: Model<IProduct> =
+  (mongoose.models.Product as Model<IProduct>) ||
+  mongoose.model<IProduct>("Product", ProductSchema);
 
 export default Product;

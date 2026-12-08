@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { connectDB } from "@/app/lib/mongodb";
 import Product from "@/app/models/Product";
 import { hasAdminAccess } from "@/app/lib/adminAuth";
@@ -46,15 +47,36 @@ function normalizeImages(rawImages: unknown, fallbackImage?: unknown): string[] 
   return list;
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await connectDB();
-    const products = await Product.find({}).sort({ createdAt: -1 }).lean();
+
+    const { searchParams } = new URL(req.url);
+    const limitParam = Number(searchParams.get("limit"));
+    const limit =
+      Number.isFinite(limitParam) && limitParam > 0
+        ? Math.min(limitParam, 200)
+        : 100;
+
+    const category = String(searchParams.get("category") || "").trim();
+    const filter: Record<string, unknown> = {};
+    if (category && category !== "all") {
+      filter.category = category;
+    }
+
+    const products = await Product.find(filter)
+      .select(
+        "name category subCategory price oldPrice image images badge sizes colors stock createdAt"
+      )
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+
     return NextResponse.json(
       { success: true, products },
       {
         headers: {
-          "Cache-Control": "no-store, must-revalidate",
+          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
         },
       }
     );
@@ -117,6 +139,9 @@ export async function POST(req: NextRequest) {
       description: body.description ? String(body.description).trim() : "",
       stock: Number.isNaN(Number(body.stock)) ? 10 : Number(body.stock),
     });
+
+    revalidatePath("/");
+    revalidatePath("/api/products");
 
     return NextResponse.json(
       { success: true, product: created },

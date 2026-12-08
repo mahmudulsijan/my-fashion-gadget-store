@@ -400,6 +400,8 @@ export default function MarketplaceTopShell({
                             <img
                               src={item.image}
                               alt={item.name}
+                              loading="lazy"
+                              decoding="async"
                               className="w-10 h-10 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
                             />
                             <div className="min-w-0">
@@ -573,6 +575,8 @@ export default function MarketplaceTopShell({
             <img
               src={currentSlide.image}
               alt={lang === "bn" ? currentSlide.titleBn : currentSlide.titleEn}
+              fetchPriority="high"
+              decoding="async"
               className="absolute inset-0 w-full h-full object-cover"
             />
             <div className="absolute inset-x-0 bottom-0 h-32 sm:h-36 bg-gradient-to-t from-black/75 via-black/35 to-transparent" />
@@ -664,6 +668,8 @@ export default function MarketplaceTopShell({
                 <img
                   src="/images/maveron-logo.png"
                   alt={brandName}
+                  loading="lazy"
+                  decoding="async"
                   className="w-10 h-10 rounded-xl object-contain shrink-0 border border-zinc-200 dark:border-zinc-800 p-1"
                   onError={(e) => {
                     (e.currentTarget as HTMLImageElement).style.display = "none";
