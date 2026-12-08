@@ -1,8 +1,6 @@
 import type { MetadataRoute } from "next";
 import mongoose from "mongoose";
 
-export const dynamic = "force-dynamic";
-
 const SITE_URL = (
   process.env.NEXT_PUBLIC_SITE_URL || "https://maveron-store.vercel.app"
 ).replace(/\/+$/, "");
