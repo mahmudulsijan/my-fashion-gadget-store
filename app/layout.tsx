@@ -16,7 +16,12 @@ const BRAND_TAGLINE = "Elevate Your Everyday";
 const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL || "https://maveron-store.vercel.app";
 const LOGO_ICON = "/images/maveron-logo.png";
+const OG_IMAGE = "/hero-banner.jpg";
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
+const GOOGLE_VERIFICATION = process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION;
+
+const DEFAULT_TITLE = `${BRAND_NAME} — ${BRAND_TAGLINE}`;
+const DEFAULT_DESCRIPTION = `${BRAND_NAME} — ${BRAND_TAGLINE}. Shop Men's Fashion, Women's Fashion, Men's Footwear, Women's Footwear, Gadgets, Beauty Products, and Mobile Accessories across Bangladesh.`;
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -30,10 +35,24 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: `${BRAND_NAME} — ${BRAND_TAGLINE}`,
+    default: DEFAULT_TITLE,
     template: `%s | ${BRAND_NAME}`,
   },
-  description: `${BRAND_NAME} — ${BRAND_TAGLINE}. Shop Men's Fashion, Women's Fashion, Men's Footwear, Women's Footwear, Gadgets, Beauty Products, and Mobile Accessories across Bangladesh.`,
+  description: DEFAULT_DESCRIPTION,
+  alternates: {
+    canonical: "/",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
   icons: {
     icon: LOGO_ICON,
     shortcut: LOGO_ICON,
@@ -41,25 +60,33 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: "website",
+    locale: "en_US",
     siteName: BRAND_NAME,
-    title: `${BRAND_NAME} — ${BRAND_TAGLINE}`,
-    description: `${BRAND_NAME} — ${BRAND_TAGLINE}. Shop Men's Fashion, Women's Fashion, Men's Footwear, Women's Footwear, Gadgets, Beauty Products, and Mobile Accessories across Bangladesh.`,
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
     url: SITE_URL,
     images: [
       {
-        url: "/hero-banner.jpg",
+        url: OG_IMAGE,
         width: 1200,
         height: 630,
-        alt: `${BRAND_NAME} — ${BRAND_TAGLINE} Banner`,
+        alt: `${DEFAULT_TITLE} Banner`,
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: `${BRAND_NAME} — ${BRAND_TAGLINE}`,
-    description: `${BRAND_NAME} — ${BRAND_TAGLINE}. Shop Men's Fashion, Women's Fashion, Men's Footwear, Women's Footwear, Gadgets, Beauty Products, and Mobile Accessories across Bangladesh.`,
-    images: ["/hero-banner.jpg"],
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    images: [OG_IMAGE],
   },
+  ...(GOOGLE_VERIFICATION
+    ? {
+        verification: {
+          google: GOOGLE_VERIFICATION,
+        },
+      }
+    : {}),
 };
 
 const themeInitScript = `
@@ -105,6 +132,15 @@ const themeInitScript = `
   })();
 `;
 
+const organizationJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "Organization",
+  name: BRAND_NAME,
+  url: SITE_URL,
+  logo: `${SITE_URL}${LOGO_ICON}`,
+  description: DEFAULT_DESCRIPTION,
+};
+
 export default function RootLayout({
   children,
 }: {
@@ -118,6 +154,12 @@ export default function RootLayout({
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(organizationJsonLd),
+          }}
+        />
         <style
           dangerouslySetInnerHTML={{
             __html: `
