@@ -19,8 +19,6 @@ import {
   Share,
   MoreVertical,
   CheckCircle2,
-  Maximize2,
-  Minimize2,
 } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -143,7 +141,6 @@ export default function MarketplaceTopShell({
   const [activeSlide, setActiveSlide] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
-  const [mobileSearchExpanded, setMobileSearchExpanded] = useState(false);
   const [fallbackCartCount, setFallbackCartCount] = useState(0);
 
   const [deferredPrompt, setDeferredPrompt] =
@@ -152,7 +149,6 @@ export default function MarketplaceTopShell({
   const [isInstalledApp, setIsInstalledApp] = useState(false);
 
   const searchContainerRef = useRef<HTMLDivElement | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const topCartBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const currentSlide = heroSlides[activeSlide] || heroSlides[0];
@@ -227,16 +223,6 @@ export default function MarketplaceTopShell({
     }
   };
 
-  const handleToggleMobileSearch = () => {
-    setMobileSearchExpanded((prev) => {
-      const next = !prev;
-      if (next) {
-        setTimeout(() => searchInputRef.current?.focus(), 0);
-      }
-      return next;
-    });
-  };
-
   const handleShopNow = (targetCategory?: string) => {
     if (onShopNowClick) {
       onShopNowClick(targetCategory);
@@ -284,7 +270,6 @@ export default function MarketplaceTopShell({
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("maveron:open-cart"));
 
-      // বটম নেভিগেশন বারের Cart বাটন খুঁজে পেলে (নিজের বাটন বাদে) সেটায় ক্লিক ফায়ার করবে
       const buttons = Array.from(document.querySelectorAll("button, a"));
       const bottomCartTrigger = buttons.find((el) => {
         if (el === topCartBtnRef.current) return false;
@@ -373,11 +358,7 @@ export default function MarketplaceTopShell({
       >
         <div className="max-w-7xl mx-auto px-2 sm:px-6 py-2 sm:py-3 flex items-center justify-between gap-1.5 sm:gap-3 min-w-0">
           {/* Left: Mobile Drawer Trigger + Plain Brand Text */}
-          <div
-            className={`flex items-center gap-1.5 sm:gap-2 shrink-0 ${
-              mobileSearchExpanded ? "hidden sm:flex" : "flex"
-            }`}
-          >
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -398,203 +379,153 @@ export default function MarketplaceTopShell({
             </button>
           </div>
 
-          {/* Center: Search Bar + Mobile Expand/Shrink Toggle */}
-          <div
-            className={`flex items-center gap-1 min-w-0 ${
-              mobileSearchExpanded
-                ? "flex-1 max-w-full"
-                : "w-auto sm:flex-1 sm:max-w-2xl"
-            }`}
-          >
-            <div ref={searchContainerRef} className="relative flex-1 min-w-0">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  triggerFullSearch();
+          {/* Center: Marketplace Search Bar */}
+          <div ref={searchContainerRef} className="relative flex-1 min-w-[96px] max-w-2xl">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                triggerFullSearch();
+              }}
+              className={`flex items-center h-8 sm:h-10 rounded-lg border overflow-hidden transition min-w-0 ${
+                isLight
+                  ? "bg-zinc-50 border-zinc-300 focus-within:border-zinc-900"
+                  : "bg-zinc-900 border-zinc-700 focus-within:border-zinc-400"
+              }`}
+            >
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => {
+                  if (searchQuery.trim().length > 0) {
+                    setSearchDropdownOpen(true);
+                  }
                 }}
-                className={`flex items-center h-8 sm:h-10 rounded-lg border overflow-hidden transition min-w-0 ${
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onSearchChange(val);
+                  setSearchDropdownOpen(val.trim().length > 0);
+                }}
+                placeholder={lang === "bn" ? "খুঁজুন..." : "Search..."}
+                className="w-full min-w-0 bg-transparent px-2 sm:px-3.5 h-full text-xs sm:text-sm outline-none"
+              />
+
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSearchChange("");
+                    setSearchDropdownOpen(false);
+                  }}
+                  aria-label="Clear search"
+                  className="px-1 text-zinc-400 hover:text-zinc-600 cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+
+              <button
+                type="submit"
+                aria-label="Search"
+                className={`h-full px-2 sm:px-3.5 font-semibold text-xs flex items-center justify-center gap-1 transition cursor-pointer shrink-0 ${
                   isLight
-                    ? "bg-zinc-50 border-zinc-300 focus-within:border-zinc-900"
-                    : "bg-zinc-900 border-zinc-700 focus-within:border-zinc-400"
+                    ? "bg-zinc-900 text-white hover:bg-zinc-800"
+                    : "bg-zinc-100 text-zinc-900 hover:bg-white"
                 }`}
               >
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={searchQuery}
-                  onFocus={() => {
-                    if (searchQuery.trim().length > 0) {
-                      setSearchDropdownOpen(true);
-                    }
-                  }}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    onSearchChange(val);
-                    setSearchDropdownOpen(val.trim().length > 0);
-                  }}
-                  placeholder={lang === "bn" ? "খুঁজুন..." : "Search..."}
-                  className={`min-w-0 bg-transparent h-full text-xs sm:text-sm outline-none ${
-                    mobileSearchExpanded
-                      ? "w-24 xs:w-32 sm:w-full px-2 sm:px-3.5"
-                      : "w-0 sm:w-full px-0 sm:px-3.5"
-                  }`}
-                />
+                <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span className="hidden md:inline">
+                  {lang === "bn" ? "খুঁজুন" : "Search"}
+                </span>
+              </button>
+            </form>
 
-                {searchQuery && (
+            {/* Live Search Suggestions Dropdown */}
+            {searchDropdownOpen && searchQuery.trim().length > 0 && (
+              <div
+                className={`fixed sm:absolute left-2.5 right-2.5 sm:left-0 sm:right-0 mt-1.5 rounded-xl border shadow-2xl z-50 overflow-hidden ${
+                  isLight
+                    ? "bg-white border-zinc-200 text-zinc-900"
+                    : "bg-[#121216] border-zinc-800 text-zinc-100"
+                }`}
+              >
+                <div className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between opacity-75">
+                  <span>
+                    {lang === "bn" ? "ম্যাচিং পণ্য" : "Matching Products"}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      onSearchChange("");
-                      setSearchDropdownOpen(false);
-                    }}
-                    aria-label="Clear search"
-                    className="px-1 text-zinc-400 hover:text-zinc-600 cursor-pointer shrink-0"
+                    onClick={() => setSearchDropdownOpen(false)}
+                    className="text-[11px] font-semibold underline cursor-pointer"
                   >
-                    <X className="w-3 h-3" />
+                    {lang === "bn" ? "বন্ধ করুন" : "Close"}
                   </button>
+                </div>
+
+                {searchSuggestions.length > 0 ? (
+                  <div className="max-h-72 overflow-y-auto divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {searchSuggestions.slice(0, 6).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSearchDropdownOpen(false);
+                          if (onSelectSuggestion) {
+                            onSelectSuggestion(item.id);
+                          }
+                        }}
+                        className={`w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer ${
+                          isLight ? "hover:bg-zinc-100" : "hover:bg-zinc-900"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={item.image}
+                            alt={item.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-10 h-10 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs sm:text-sm font-semibold truncate">
+                              {item.name}
+                            </p>
+                            <p className="text-[11px] opacity-65 truncate">
+                              {item.categoryLabel}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-xs sm:text-sm font-bold shrink-0">
+                          ৳{item.price}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="px-4 py-5 text-center text-xs opacity-70">
+                    {lang === "bn"
+                      ? "কোনো প্রোডাক্ট মেলেনি।"
+                      : "No matching products found."}
+                  </div>
                 )}
 
                 <button
-                  type={mobileSearchExpanded ? "submit" : "button"}
-                  onClick={() => {
-                    if (
-                      typeof window !== "undefined" &&
-                      window.innerWidth < 640 &&
-                      !mobileSearchExpanded
-                    ) {
-                      handleToggleMobileSearch();
-                    } else if (
-                      typeof window !== "undefined" &&
-                      window.innerWidth >= 640
-                    ) {
-                      triggerFullSearch();
-                    }
-                  }}
-                  aria-label="Search"
-                  className={`h-full px-2 sm:px-3.5 font-semibold text-xs flex items-center justify-center gap-1 transition cursor-pointer shrink-0 ${
+                  type="button"
+                  onClick={triggerFullSearch}
+                  className={`w-full px-3.5 py-2.5 text-xs font-bold border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between transition cursor-pointer ${
                     isLight
-                      ? "bg-zinc-900 text-white hover:bg-zinc-800"
-                      : "bg-zinc-100 text-zinc-900 hover:bg-white"
+                      ? "bg-zinc-50 hover:bg-zinc-100 text-zinc-900"
+                      : "bg-zinc-900/70 hover:bg-zinc-900 text-white"
                   }`}
                 >
-                  <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  <span className="hidden md:inline">
-                    {lang === "bn" ? "খুঁজুন" : "Search"}
+                  <span className="truncate">
+                    {lang === "bn"
+                      ? `"${searchQuery.trim()}"-এর সব ফলাফল দেখুন`
+                      : `See all results for "${searchQuery.trim()}"`}
                   </span>
+                  <span className="shrink-0 ml-2">→</span>
                 </button>
-              </form>
-
-              {/* Live Search Suggestions Dropdown */}
-              {searchDropdownOpen && searchQuery.trim().length > 0 && (
-                <div
-                  className={`fixed sm:absolute left-2.5 right-2.5 sm:left-0 sm:right-0 mt-1.5 rounded-xl border shadow-2xl z-50 overflow-hidden ${
-                    isLight
-                      ? "bg-white border-zinc-200 text-zinc-900"
-                      : "bg-[#121216] border-zinc-800 text-zinc-100"
-                  }`}
-                >
-                  <div className="px-3 py-2 text-[10px] font-bold uppercase tracking-wider border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between opacity-75">
-                    <span>
-                      {lang === "bn" ? "ম্যাচিং পণ্য" : "Matching Products"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setSearchDropdownOpen(false)}
-                      className="text-[11px] font-semibold underline cursor-pointer"
-                    >
-                      {lang === "bn" ? "বন্ধ করুন" : "Close"}
-                    </button>
-                  </div>
-
-                  {searchSuggestions.length > 0 ? (
-                    <div className="max-h-72 overflow-y-auto divide-y divide-zinc-200 dark:divide-zinc-800">
-                      {searchSuggestions.slice(0, 6).map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            setSearchDropdownOpen(false);
-                            if (onSelectSuggestion) {
-                              onSelectSuggestion(item.id);
-                            }
-                          }}
-                          className={`w-full px-3 py-2.5 flex items-center justify-between gap-3 text-left transition cursor-pointer ${
-                            isLight ? "hover:bg-zinc-100" : "hover:bg-zinc-900"
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <img
-                              src={item.image}
-                              alt={item.name}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-10 h-10 rounded-lg object-cover shrink-0 border border-zinc-200 dark:border-zinc-800"
-                            />
-                            <div className="min-w-0">
-                              <p className="text-xs sm:text-sm font-semibold truncate">
-                                {item.name}
-                              </p>
-                              <p className="text-[11px] opacity-65 truncate">
-                                {item.categoryLabel}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="text-xs sm:text-sm font-bold shrink-0">
-                            ৳{item.price}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="px-4 py-5 text-center text-xs opacity-70">
-                      {lang === "bn"
-                        ? "কোনো প্রোডাক্ট মেলেনি।"
-                        : "No matching products found."}
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={triggerFullSearch}
-                    className={`w-full px-3.5 py-2.5 text-xs font-bold border-t border-zinc-200 dark:border-zinc-800 flex items-center justify-between transition cursor-pointer ${
-                      isLight
-                        ? "bg-zinc-50 hover:bg-zinc-100 text-zinc-900"
-                        : "bg-zinc-900/70 hover:bg-zinc-900 text-white"
-                    }`}
-                  >
-                    <span className="truncate">
-                      {lang === "bn"
-                        ? `"${searchQuery.trim()}"-এর সব ফলাফল দেখুন`
-                        : `See all results for "${searchQuery.trim()}"`}
-                    </span>
-                    <span className="shrink-0 ml-2">→</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Mobile Search Expand / Shrink Toggle */}
-            <button
-              type="button"
-              onClick={handleToggleMobileSearch}
-              aria-label="Resize search bar"
-              title={
-                mobileSearchExpanded
-                  ? lang === "bn"
-                    ? "সার্চ ছোট করুন"
-                    : "Shrink search"
-                  : lang === "bn"
-                    ? "সার্চ বড় করুন"
-                    : "Expand search"
-              }
-              className={`sm:hidden h-8 w-7 rounded-lg border inline-flex items-center justify-center transition cursor-pointer shrink-0 ${singleBtnClass}`}
-            >
-              {mobileSearchExpanded ? (
-                <Minimize2 className="w-3 h-3" />
-              ) : (
-                <Maximize2 className="w-3 h-3" />
-              )}
-            </button>
+              </div>
+            )}
           </div>
 
           {/* Right: Separate Action Buttons */}
