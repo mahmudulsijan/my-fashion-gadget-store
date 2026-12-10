@@ -9842,9 +9842,9 @@ title="Delete coupon"
   });
 
   return (
-    <div className={`p-4 sm:p-5 rounded-xl border space-y-4 ${ui.cardBg}`}>
+    <div className={`p-4 sm:p-5 rounded-xl border space-y-4 min-w-0 overflow-hidden ${ui.cardBg}`}>
       {/* Header & Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
         <div>
           <div className="flex items-center gap-2">
             <h2
@@ -9858,28 +9858,30 @@ title="Delete coupon"
               {visibleUsers.length} / {filteredLoggedInUsers.length}
             </span>
           </div>
-          <p className={`text-xs mt-0.5 ${ui.textMuted}`}>
+          <p className={`text-xs mt-0.5 break-words ${ui.textMuted}`}>
             Select a row to inspect account profile, session info, and recent
             store activity
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto min-w-0">
           <input
             type="text"
             value={userSearch}
             onChange={(e) => setUserSearch(e.target.value)}
             placeholder="Search name or email..."
-            className={`px-3 py-1.5 rounded-lg border text-xs outline-none w-48 sm:w-56 ${
-              ui.inputBg ?? ui.cardBg
-            } ${ui.textPrimary} ${ui.divider}`}
+          className={`px-3 py-2 sm:py-1.5 rounded-lg border text-xs outline-none w-full sm:w-56 min-w-0 ${
+  ui.inputBg ?? ui.cardBg
+} ${ui.textPrimary} ${ui.divider}`}
           />
 
           <select
             value={providerFilter}
             onChange={(e) => setProviderFilter(e.target.value)}
             aria-label="Filter by provider"
-            className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium outline-none cursor-pointer ${ui.secondaryBtn}`}
+           className={`px-2.5 py-2 sm:py-1.5 rounded-lg border text-xs font-medium outline-none cursor-pointer min-h-[38px] sm:min-h-0 w-full sm:w-auto min-w-0 ${
+  ui.inputBg ?? ui.cardBg
+} ${ui.textPrimary} ${ui.divider}`}
           >
             <option value="all">All Providers</option>
             {providers.map((prov) => (
@@ -9892,7 +9894,7 @@ title="Delete coupon"
           <button
             type="button"
             onClick={() => void loadLoggedInUsers()}
-            className={`inline-flex items-center gap-1.5 border px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+           className={`inline-flex items-center justify-center gap-1.5 border px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold cursor-pointer min-h-[38px] sm:min-h-0 shrink-0 w-full sm:w-auto ${ui.secondaryBtn}`}
           >
             <RefreshCw className="w-3.5 h-3.5" />
             Refresh
@@ -9913,30 +9915,28 @@ title="Delete coupon"
                 setUserSearch("");
                 setProviderFilter("all");
               }}
-              className={`mt-2 inline-flex items-center px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer ${ui.secondaryBtn}`}
+              className={`mt-2 inline-flex items-center justify-center gap-1.5 border px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold cursor-pointer min-h-[38px] sm:min-h-0 shrink-0 w-full sm:w-auto ${ui.secondaryBtn}`}
             >
               Clear Filters
             </button>
           )}
         </div>
       ) : (
-        <div className={`overflow-x-auto border rounded-xl ${ui.divider}`}>
-          <table className="w-full text-left border-collapse text-xs">
+       <div className={`overflow-x-auto border rounded-xl min-w-0 max-w-full ${ui.divider}`}>
+          <table className="w-full min-w-[640px] text-left border-collapse text-xs">
             <thead>
               <tr
                 className={`border-b uppercase tracking-wider text-[11px] ${ui.divider} ${ui.textMuted}`}
               >
-                <th className="py-2.5 px-3 font-semibold">User</th>
-                <th className="py-2.5 px-3 font-semibold">Email</th>
-                <th className="py-2.5 px-3 font-semibold">Auth Provider</th>
-                <th className="py-2.5 px-3 font-semibold">Status</th>
-                <th className="py-2.5 px-3 font-semibold">Last Activity</th>
-                <th className="py-2.5 px-3 font-semibold text-right">
-                  Actions
-                </th>
+               <th className="py-2.5 px-3 font-semibold whitespace-nowrap">User</th>
+<th className="py-2.5 px-3 font-semibold whitespace-nowrap">Email</th>
+<th className="py-2.5 px-3 font-semibold whitespace-nowrap">Auth Provider</th>
+<th className="py-2.5 px-3 font-semibold whitespace-nowrap">Status</th>
+<th className="py-2.5 px-3 font-semibold whitespace-nowrap">Last Activity</th>
+<th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
-            <tbody className={`divide-y ${ui.divider}`}>
+           <tbody className={`divide-y min-w-0 ${ui.divider}`}>
               {visibleUsers.map((usr) => {
                 const isBlocked = Boolean(
                   (usr as { isBlocked?: boolean; blocked?: boolean }).isBlocked ||
@@ -9950,7 +9950,7 @@ title="Delete coupon"
                     className={`cursor-pointer transition-colors ${ui.hoverRow}`}
                   >
                     <td className="py-2.5 px-3">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <span
                           className={`w-7 h-7 rounded-lg border flex items-center justify-center text-[11px] font-bold shrink-0 ${ui.secondaryBtn} ${ui.textPrimary}`}
                         >
