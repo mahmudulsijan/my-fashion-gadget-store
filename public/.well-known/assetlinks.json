@@ -13,7 +13,7 @@
     "relation": ["delegate_permission/common.handle_all_urls"],
     "target": {
       "namespace": "android_app",
-      "package_name": "app.vercel.maveron_admin.twa",
+      "package_name": "app.vercel.maveron_store.twa",
       "sha256_cert_fingerprints": [
         "93:C4:6F:A5:6F:C0:2C:C4:07:F9:CA:71:00:84:52:57:BB:F8:56:B0:65:79:FB:A8:52:0D:86:E0:66:1D:42:FA"
       ]
