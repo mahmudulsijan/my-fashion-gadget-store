@@ -1,8 +1,22 @@
-[{
-      "relation": ["delegate_permission/common.handle_all_urls"],
-      "target": {
-        "namespace": "android_app",
-        "package_name": "app.vercel.maveron_store.twa",
-        "sha256_cert_fingerprints": ["A1:24:60:AA:28:34:F1:68:CD:6A:6F:9D:75:F9:74:D4:D6:BC:63:2E:8F:79:47:07:90:92:0A:1E:5F:19:28:32"]
-      }
-    }]
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.maveron_store.twa",
+      "sha256_cert_fingerprints": [
+        "A1:24:60:AA:28:34:F1:68:CD:6A:6F:9D:75:F9:74:D4:D6:BC:63:2E:8F:79:47:07:90:92:0A:1E:5F:19:28:32"
+      ]
+    }
+  },
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "ADMIN_PACKAGE_NAME_HERE",
+      "sha256_cert_fingerprints": [
+        "ADMIN_SHA256_FINGERPRINT_HERE"
+      ]
+    }
+  }
+]
