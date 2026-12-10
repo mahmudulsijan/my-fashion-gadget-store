@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { connectDB } from "@/app/lib/mongodb";
 import Product from "@/app/models/Product";
+import StockLedger from "@/app/models/StockLedger";
 import { hasAdminAccess } from "@/app/lib/adminAuth";
 
 function normalizeSizes(rawSizes: unknown): string[] {
@@ -66,7 +67,7 @@ export async function GET(req: NextRequest) {
 
     const products = await Product.find(filter)
       .select(
-        "name category subCategory price oldPrice image images badge sizes colors stock createdAt"
+        "name category subCategory price oldPrice buyingPrice sku lowStockThreshold image images badge sizes colors specs description stock createdAt"
       )
       .sort({ createdAt: -1 })
       .limit(limit)
@@ -111,6 +112,15 @@ export async function POST(req: NextRequest) {
       body.oldPrice !== undefined && body.oldPrice !== "" && body.oldPrice !== null
         ? Number(body.oldPrice)
         : undefined;
+    const buyingPrice =
+      body.buyingPrice !== undefined && body.buyingPrice !== "" && body.buyingPrice !== null
+        ? Math.max(0, Number(body.buyingPrice) || 0)
+        : 0;
+    const sku = body.sku ? String(body.sku).trim() : "";
+    const lowStockThreshold =
+      body.lowStockThreshold !== undefined && body.lowStockThreshold !== ""
+        ? Math.max(0, Number(body.lowStockThreshold) || 5)
+        : 5;
 
     const finalImages = normalizeImages(body.images, body.image);
     const primaryImage = finalImages[0] || String(body.image || "").trim();
@@ -124,12 +134,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const initialStock = Number.isNaN(Number(body.stock))
+      ? 0
+      : Math.max(0, Number(body.stock));
+
     const created = await Product.create({
       name,
       category,
       subCategory,
       price,
       oldPrice,
+      buyingPrice,
+      sku,
+      lowStockThreshold,
       image: primaryImage,
       images: finalImages,
       badge: body.badge ? String(body.badge).trim() : undefined,
@@ -137,8 +154,23 @@ export async function POST(req: NextRequest) {
       colors,
       specs: body.specs ? String(body.specs).trim() : undefined,
       description: body.description ? String(body.description).trim() : "",
-      stock: Number.isNaN(Number(body.stock)) ? 10 : Number(body.stock),
+      stock: initialStock,
     });
+
+    if (initialStock > 0) {
+      await StockLedger.create({
+        productId: created._id,
+        productName: created.name,
+        sku: created.sku || "",
+        type: "PURCHASE_IN",
+        quantityChange: initialStock,
+        balanceAfter: initialStock,
+        unitCost: buyingPrice,
+        totalCost: Number((initialStock * buyingPrice).toFixed(2)),
+        reference: "INITIAL-STOCK",
+        note: "Initial product stock entry",
+      });
+    }
 
     revalidatePath("/");
     revalidatePath("/api/products");

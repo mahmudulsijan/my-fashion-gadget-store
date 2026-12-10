@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 
 const BRAND_NAME = "MAVÉRON";
-const BRAND_TAGLINE = "ELEVATE YOUR EVERYDAY";
+const BRAND_TAGLINE = "Everyday Fashion & Tech";
 
 type Lang = "en" | "bn";
 type ThemeMode = "night" | "light";

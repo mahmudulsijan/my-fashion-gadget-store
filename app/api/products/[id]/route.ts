@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
+import { revalidatePath } from "next/cache";
 import { connectDB } from "@/app/lib/mongodb";
 import Product from "@/app/models/Product";
+import StockLedger from "@/app/models/StockLedger";
 import { hasAdminAccess } from "@/app/lib/adminAuth";
 
 function parseStringList(value: unknown): string[] {
@@ -47,7 +49,9 @@ export async function GET(
       );
     }
 
-    const product = await Product.findById(id).lean();
+    const product = await Product.findById(id)
+      .select("-buyingPrice")
+      .lean();
     if (!product) {
       return NextResponse.json(
         { success: false, message: "প্রোডাক্ট পাওয়া যায়নি" },
@@ -87,6 +91,14 @@ export async function PATCH(
       );
     }
 
+    const existingProduct: any = await Product.findById(id).lean();
+    if (!existingProduct) {
+      return NextResponse.json(
+        { success: false, message: "প্রোডাক্ট পাওয়া যায়নি" },
+        { status: 404 }
+      );
+    }
+
     const body = await req.json();
     const updateFields: Record<string, unknown> = {};
     const unsetFields: Record<string, "" | 1> = {};
@@ -121,6 +133,21 @@ export async function PATCH(
       updateFields.price = price;
     }
 
+    if (body.buyingPrice !== undefined) {
+      if (body.buyingPrice === "" || body.buyingPrice === null) {
+        updateFields.buyingPrice = 0;
+      } else {
+        const buyingPrice = Number(body.buyingPrice);
+        if (!Number.isFinite(buyingPrice) || buyingPrice < 0) {
+          return NextResponse.json(
+            { success: false, message: "সঠিক কেনা দাম দিন" },
+            { status: 400 }
+          );
+        }
+        updateFields.buyingPrice = Number(buyingPrice.toFixed(2));
+      }
+    }
+
     if (body.oldPrice !== undefined) {
       if (body.oldPrice === "" || body.oldPrice === null) {
         unsetFields.oldPrice = "";
@@ -148,6 +175,7 @@ export async function PATCH(
       updateFields.description = String(body.description).trim();
     }
 
+    let nextStockValue: number | null = null;
     if (body.stock !== undefined) {
       const stock = Number(body.stock);
       if (!Number.isFinite(stock)) {
@@ -156,7 +184,8 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      updateFields.stock = Math.max(0, Math.floor(stock));
+      nextStockValue = Math.max(0, Math.floor(stock));
+      updateFields.stock = nextStockValue;
     }
 
     if (body.images !== undefined) {
@@ -198,7 +227,7 @@ export async function PATCH(
       );
     }
 
-    const updated = await Product.findByIdAndUpdate(id, mongoUpdate, {
+    const updated: any = await Product.findByIdAndUpdate(id, mongoUpdate, {
       new: true,
       runValidators: true,
     }).lean();
@@ -209,6 +238,30 @@ export async function PATCH(
         { status: 404 }
       );
     }
+
+    const prevStock = Math.max(0, Number(existingProduct.stock ?? 0));
+    if (nextStockValue !== null && nextStockValue !== prevStock) {
+      const delta = nextStockValue - prevStock;
+      const effectiveCost = Number(
+        updated.buyingPrice ?? existingProduct.buyingPrice ?? 0
+      );
+      await StockLedger.create({
+        productId: updated._id,
+        productName: updated.name,
+        sku: updated.sku || "",
+        type: "ADJUSTMENT",
+        quantityChange: delta,
+        balanceAfter: nextStockValue,
+        unitCost: effectiveCost,
+        totalCost: Number((Math.abs(delta) * effectiveCost).toFixed(2)),
+        reference: "EDIT-PRODUCT",
+        note: "Updated stock from Edit Product modal",
+      });
+    }
+
+    revalidatePath("/");
+    revalidatePath("/api/products");
+    revalidatePath(`/products/${id}`);
 
     return NextResponse.json({ success: true, product: updated });
   } catch (error) {
@@ -261,6 +314,10 @@ export async function DELETE(
         { status: 404 }
       );
     }
+
+    revalidatePath("/");
+    revalidatePath("/api/products");
+    revalidatePath(`/products/${id}`);
 
     return NextResponse.json({ success: true, message: "ডিলিট সফল হয়েছে" });
   } catch (error) {

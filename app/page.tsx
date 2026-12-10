@@ -147,7 +147,7 @@ type AccountSubSection =
   | "settings";
 
 const BRAND_NAME = "MAVÉRON";
-const BRAND_TAGLINE = "ELEVATE YOUR EVERYDAY";
+const BRAND_TAGLINE = "Everyday Fashion & Tech";
 const WHATSAPP_WA_LINK = "https://wa.me/8801533919648";
 const SUPPORT_EMAIL = "maveron.store@gmail.com";
 const HERO_BANNER_SRC = "/hero-banner.jpg";

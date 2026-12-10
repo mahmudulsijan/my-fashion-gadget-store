@@ -11,9 +11,7 @@ import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   ShoppingBag,
-  ShieldCheck,
-  Truck,
-  RotateCcw,
+  Zap,
   Star,
   Plus,
   CheckCircle2,
@@ -22,6 +20,9 @@ import {
   Moon,
   X,
   ZoomIn,
+  Share2,
+  Check,
+  Sparkles,
 } from "lucide-react";
 
 type ApiProduct = {
@@ -54,6 +55,7 @@ type ProductReview = {
 
 type Lang = "en" | "bn";
 type ThemeMode = "night" | "light";
+type ReviewFilter = "all" | "photo" | "5star";
 
 const BRAND_NAME = "MAVÉRON";
 
@@ -303,6 +305,9 @@ function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
   const colorImages = resolveColorImages(item, parsedColors, imgs);
 
   const productName = String(item.name || `${BRAND_NAME} Product`);
+  const rawDescription =
+    typeof item.description === "string" ? item.description.trim() : "";
+  const rawSpecs = typeof item.specs === "string" ? item.specs.trim() : "";
 
   return {
     id: String(item._id || item.id || idx),
@@ -321,14 +326,8 @@ function mapProduct(item: Record<string, unknown>, idx: number): ApiProduct {
     badge: String(item.badge || `${BRAND_NAME} Edit`),
     sizes: parsedSizes.length > 0 ? parsedSizes : undefined,
     colors: parsedColors.length > 0 ? parsedColors : undefined,
-    specs: String(
-      item.specs ||
-        `Category: ${subCategory} • Checked before dispatch • Delivery across Bangladesh`
-    ),
-    description: String(
-      item.description ||
-        `${productName} available from ${BRAND_NAME} with cash on delivery and easy exchange support.`
-    ),
+    specs: rawSpecs || undefined,
+    description: rawDescription || undefined,
     stock: item.stock !== undefined ? Math.max(0, Number(item.stock)) : 10,
   };
 }
@@ -355,8 +354,10 @@ function ProductDetailsContent() {
   const [sizeError, setSizeError] = useState<boolean>(false);
   const [quantity, setQuantity] = useState(1);
   const [addedNotice, setAddedNotice] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const [reviews, setReviews] = useState<ProductReview[]>([]);
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>("all");
   const [revName, setRevName] = useState("");
   const [revRating, setRevRating] = useState(5);
   const [revComment, setRevComment] = useState("");
@@ -541,6 +542,17 @@ function ProductDetailsContent() {
     };
   }, [activeProductId]);
 
+  const handleCopyShareLink = async () => {
+    try {
+      const shareUrl = window.location.href;
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      setCopiedLink(false);
+    }
+  };
+
   const handleSelectColor = (col: string) => {
     setSelectedColor(col);
     if (!product) return;
@@ -569,13 +581,62 @@ function ProductDetailsContent() {
 
   const frequentlyBoughtTogether = useMemo(() => {
     if (!product) return [];
-    const others = allProducts.filter((p) => p.id !== product.id);
+    const seenIds = new Set<string>([String(product.id).trim()]);
+    const others = allProducts.filter((p) => {
+      const pid = String(p.id).trim();
+      if (!pid || seenIds.has(pid)) return false;
+      seenIds.add(pid);
+      return true;
+    });
     const sameSub = others.filter((p) => p.subCategory === product.subCategory);
     const sameCat = others.filter(
-      (p) => p.category === product.category && p.subCategory !== product.subCategory
+      (p) =>
+        p.category === product.category && p.subCategory !== product.subCategory
     );
     return [...sameSub, ...sameCat, ...others].slice(0, 2);
   }, [allProducts, product]);
+
+  const bundleItems = useMemo(() => {
+    if (!product) return [];
+    const combined = [product, ...frequentlyBoughtTogether];
+    return combined.filter(
+      (item, idx, arr) =>
+        item &&
+        arr.findIndex((x) => String(x.id).trim() === String(item.id).trim()) ===
+          idx
+    );
+  }, [product, frequentlyBoughtTogether]);
+
+  const bundleTotals = useMemo(() => {
+    const totalNow = bundleItems.reduce((sum, item) => sum + item.price, 0);
+    const totalOld = bundleItems.reduce(
+      (sum, item) =>
+        sum +
+        (item.oldPrice && item.oldPrice > item.price
+          ? item.oldPrice
+          : item.price),
+      0
+    );
+    const savings = Math.max(0, totalOld - totalNow);
+    return { totalNow, savings };
+  }, [bundleItems]);
+
+  const relatedProducts = useMemo(() => {
+    if (!product) return [];
+    const excluded = new Set<string>([
+      String(product.id).trim(),
+      ...frequentlyBoughtTogether.map((x) => String(x.id).trim()),
+    ]);
+    const candidates = allProducts.filter(
+      (p) => !excluded.has(String(p.id).trim())
+    );
+    const sameSub = candidates.filter((p) => p.subCategory === product.subCategory);
+    const sameCat = candidates.filter(
+      (p) =>
+        p.category === product.category && p.subCategory !== product.subCategory
+    );
+    return [...sameSub, ...sameCat, ...candidates].slice(0, 4);
+  }, [allProducts, product, frequentlyBoughtTogether]);
 
   const avgRating = useMemo(() => {
     if (reviews.length === 0) return null;
@@ -591,6 +652,16 @@ function ProductDetailsContent() {
     }
     return counts;
   }, [reviews]);
+
+  const filteredReviews = useMemo(() => {
+    if (reviewFilter === "photo") {
+      return reviews.filter((r) => Boolean(r.photo));
+    }
+    if (reviewFilter === "5star") {
+      return reviews.filter((r) => r.rating === 5);
+    }
+    return reviews;
+  }, [reviews, reviewFilter]);
 
   const displayedMainImage = useMemo(() => {
     if (!product) return "/hero-banner.jpg";
@@ -764,6 +835,25 @@ function ProductDetailsContent() {
       setAddedNotice(true);
       window.setTimeout(() => setAddedNotice(false), 2200);
     }
+  };
+
+  const handleBuyNow = () => {
+    if (!product || product.stock <= 0) return;
+
+    const hasSizes = Array.isArray(product.sizes) && product.sizes.length > 0;
+    if (hasSizes && !selectedSize.trim()) {
+      setSizeError(true);
+      return;
+    }
+
+    setSizeError(false);
+    pushToCartStorage(
+      product,
+      Math.min(product.stock, quantity),
+      selectedSize || undefined,
+      selectedColor || undefined,
+      true
+    );
   };
 
   const handleAddBundleToCart = () => {
@@ -950,6 +1040,8 @@ function ProductDetailsContent() {
       ? Math.round(((product.oldPrice - product.price) / product.oldPrice) * 100)
       : null;
 
+  const isLowStock = product.stock > 0 && product.stock <= 5;
+
   return (
     <div
       suppressHydrationWarning
@@ -982,13 +1074,35 @@ function ProductDetailsContent() {
                   (e.currentTarget as HTMLImageElement).style.display = "none";
                 }}
               />
-              <span className={`text-base font-black tracking-wider ${t.titleText}`}>
+              <span
+                className={`text-base font-black tracking-wider ${t.titleText}`}
+              >
                 {BRAND_NAME}
               </span>
             </Link>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className={`h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer ${t.pillBtn}`}
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>{isMounted && lang === "bn" ? "কপি হয়েছে" : "Copied"}</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">
+                    {isMounted && lang === "bn" ? "শেয়ার" : "Share"}
+                  </span>
+                </>
+              )}
+            </button>
+
             <button
               type="button"
               suppressHydrationWarning
@@ -1096,6 +1210,13 @@ function ProductDetailsContent() {
               >
                 {catLabelText(product.subCategory)}
               </span>
+              {product.badge && (
+                <span
+                  className={`text-xs font-bold px-2.5 py-1 rounded-full ${t.surfaceAlt} ${t.bodyText}`}
+                >
+                  {product.badge}
+                </span>
+              )}
               {discountPct && (
                 <span className="bg-emerald-600 text-white text-xs font-bold px-2.5 py-1 rounded-full">
                   -{discountPct}% OFF
@@ -1104,18 +1225,24 @@ function ProductDetailsContent() {
               <span
                 suppressHydrationWarning
                 className={`text-xs font-bold px-2.5 py-1 rounded-full ${
-                  product.stock > 0
-                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                    : "bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                  product.stock <= 0
+                    ? "bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                    : isLowStock
+                    ? "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                    : "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
                 }`}
               >
-                {product.stock > 0
+                {product.stock <= 0
                   ? isMounted && lang === "bn"
-                    ? `স্টক: ${product.stock}`
-                    : `Stock Quantity: ${product.stock}`
+                    ? "স্টক শেষ"
+                    : "Out of Stock"
+                  : isLowStock
+                  ? isMounted && lang === "bn"
+                    ? `সীমিত স্টক: ${product.stock} পিস বাকি`
+                    : `Low Stock: Only ${product.stock} left`
                   : isMounted && lang === "bn"
-                  ? "স্টক শেষ"
-                  : "Out of Stock"}
+                  ? `স্টক: ${product.stock}`
+                  : `Stock Quantity: ${product.stock}`}
               </span>
             </div>
 
@@ -1128,9 +1255,16 @@ function ProductDetailsContent() {
                 ৳{product.price}
               </span>
               {product.oldPrice && product.oldPrice > product.price && (
-                <span className={`text-sm line-through ${t.mutedText}`}>
-                  ৳{product.oldPrice}
-                </span>
+                <>
+                  <span className={`text-sm line-through ${t.mutedText}`}>
+                    ৳{product.oldPrice}
+                  </span>
+                  <span className="text-xs font-bold text-emerald-500">
+                    {isMounted && lang === "bn"
+                      ? `৳${product.oldPrice - product.price} সাশ্রয়`
+                      : `Save ৳${product.oldPrice - product.price}`}
+                  </span>
+                </>
               )}
               {avgRating && (
                 <span
@@ -1142,17 +1276,32 @@ function ProductDetailsContent() {
               )}
             </div>
 
-            <p className={`text-sm leading-relaxed ${t.bodyText}`}>
-              {product.description}
-            </p>
+            {product.description && (
+              <div className={`rounded-2xl p-4 space-y-2 ${t.surfaceAlt}`}>
+                <p
+                  className={`text-xs font-bold uppercase tracking-wider ${t.mutedText}`}
+                >
+                  {isMounted && lang === "bn"
+                    ? "প্রোডাক্ট বিবরণ ও বৈশিষ্ট্য"
+                    : "Overview & Highlights"}
+                </p>
+                <p
+                  className={`text-sm leading-relaxed whitespace-pre-line ${t.bodyText}`}
+                >
+                  {product.description}
+                </p>
+              </div>
+            )}
 
             {product.specs && (
-              <p className={`text-xs ${t.mutedText}`}>
-                <span className={`font-semibold ${t.bodyText}`}>
-                  {isMounted && lang === "bn" ? "বিবরণ: " : "Details: "}
+              <div className={`rounded-2xl px-4 py-3 text-xs ${t.surfaceAlt}`}>
+                <span className={`font-bold ${t.titleText}`}>
+                  {isMounted && lang === "bn"
+                    ? "স্পেসিফিকেশন / বিস্তারিত: "
+                    : "Specifications: "}
                 </span>
-                {product.specs}
-              </p>
+                <span className={t.bodyText}>{product.specs}</span>
+              </div>
             )}
 
             {product.sizes && product.sizes.length > 0 && (
@@ -1197,8 +1346,8 @@ function ProductDetailsContent() {
                 {sizeError && (
                   <p className="text-xs font-semibold text-rose-500">
                     {isMounted && lang === "bn"
-                      ? "কার্টে যোগ করার আগে একটি সাইজ সিলেক্ট করুন।"
-                      : "Please select a size before adding to cart."}
+                      ? "অর্ডার করার আগে একটি সাইজ সিলেক্ট করুন।"
+                      : "Please select a size before continuing."}
                   </p>
                 )}
               </div>
@@ -1228,10 +1377,10 @@ function ProductDetailsContent() {
               </div>
             )}
 
-            <div className="flex items-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center gap-3 pt-2">
               <div
                 suppressHydrationWarning
-                className={`flex items-center rounded-xl ${t.surfaceAlt}`}
+                className={`flex items-center rounded-xl shrink-0 ${t.surfaceAlt}`}
               >
                 <button
                   type="button"
@@ -1258,87 +1407,64 @@ function ProductDetailsContent() {
                 type="button"
                 disabled={product.stock <= 0}
                 onClick={handleAddCurrentToCart}
-                className={`flex-1 disabled:opacity-45 inline-flex items-center justify-center gap-2 text-sm font-extrabold py-3 px-5 rounded-xl transition cursor-pointer ${t.cta}`}
+                className={`flex-1 min-w-[140px] whitespace-nowrap disabled:opacity-45 inline-flex items-center justify-center gap-2 text-sm font-extrabold py-3 px-5 rounded-xl shadow-xs transition cursor-pointer ${t.pillBtn}`}
               >
-                <ShoppingBag className="w-4 h-4" />
+                <ShoppingBag className="w-4 h-4 shrink-0" />
                 <span suppressHydrationWarning>
                   {addedNotice
                     ? isMounted && lang === "bn"
                       ? "কার্টে যোগ হয়েছে!"
                       : "Added to Cart!"
                     : isMounted && lang === "bn"
-                    ? `কার্টে যোগ করুন — ৳${product.price * quantity}`
-                    : `Add to Cart — ৳${product.price * quantity}`}
+                    ? "কার্টে যোগ করুন"
+                    : "Add to Cart"}
                 </span>
               </button>
-            </div>
 
-            <div className="grid sm:grid-cols-3 gap-3 pt-2 text-xs">
-              <div
-                suppressHydrationWarning
-                className={`p-3 rounded-2xl space-y-1 ${t.surfaceAlt}`}
+              <button
+                type="button"
+                disabled={product.stock <= 0}
+                onClick={handleBuyNow}
+                className={`flex-1 min-w-[140px] whitespace-nowrap disabled:opacity-45 inline-flex items-center justify-center gap-2 text-sm font-extrabold py-3 px-5 rounded-xl shadow-xs transition cursor-pointer ${t.cta}`}
               >
-                <Truck className={`w-4 h-4 ${t.titleText}`} />
-                <p className={`font-bold ${t.titleText}`}>
-                  {isMounted && lang === "bn"
-                    ? "ডেলিভারি তথ্য"
-                    : "Delivery Info"}
-                </p>
-                <p className={t.mutedText}>
-                  {isMounted && lang === "bn"
-                    ? "ময়মনসিংহের ভেতরে ৳৭০, বাইরে ৳১৩০ (২–৪ দিন)।"
-                    : "Inside Mymensingh ৳70, Outside ৳130 (2–4 days)."}
-                </p>
-              </div>
-              <div
-                suppressHydrationWarning
-                className={`p-3 rounded-2xl space-y-1 ${t.surfaceAlt}`}
-              >
-                <RotateCcw className={`w-4 h-4 ${t.titleText}`} />
-                <p className={`font-bold ${t.titleText}`}>
-                  {isMounted && lang === "bn"
-                    ? "রিটার্ন ও এক্সচেঞ্জ"
-                    : "Return & Exchange"}
-                </p>
-                <p className={t.mutedText}>
-                  {isMounted && lang === "bn"
-                    ? "আনবক্সিং ভিডিওসহ ৭ দিনের এক্সচেঞ্জ সুবিধা।"
-                    : "7-day size or item exchange with unboxing video."}
-                </p>
-              </div>
-              <div
-                suppressHydrationWarning
-                className={`p-3 rounded-2xl space-y-1 ${t.surfaceAlt}`}
-              >
-                <ShieldCheck className={`w-4 h-4 ${t.titleText}`} />
-                <p className={`font-bold ${t.titleText}`}>
-                  {isMounted && lang === "bn"
-                    ? "নিরাপদ পেমেন্ট"
-                    : "Secure Payment"}
-                </p>
-                <p className={t.mutedText}>
-                  {isMounted && lang === "bn"
-                    ? "COD, bKash, Nagad ও Rocket সুবিধা।"
-                    : "COD, bKash, Nagad & Rocket supported."}
-                </p>
-              </div>
+                <Zap className="w-4 h-4 shrink-0" />
+                <span suppressHydrationWarning>
+                  {isMounted && lang === "bn" ? "এখনই কিনুন" : "Buy Now"}
+                </span>
+              </button>
             </div>
           </div>
         </div>
 
-        {frequentlyBoughtTogether.length > 0 && (
+        {bundleItems.length > 1 && (
           <div
             suppressHydrationWarning
             className={`rounded-3xl p-6 space-y-4 ${t.surface}`}
           >
-            <h2 className={`text-lg font-bold ${t.titleText}`}>
-              {isMounted && lang === "bn"
-                ? "একসাথে বেশি কেনা হয়"
-                : "Frequently Bought Together"}
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className={`text-lg font-bold ${t.titleText}`}>
+                {isMounted && lang === "bn"
+                  ? "একসাথে বেশি কেনা হয়"
+                  : "Frequently Bought Together"}
+              </h2>
+              <div className="flex items-center gap-3 text-xs">
+                <span className={`font-bold ${t.bodyText}`}>
+                  {isMounted && lang === "bn"
+                    ? `বান্ডেল মোট: ৳${bundleTotals.totalNow}`
+                    : `Bundle Total: ৳${bundleTotals.totalNow}`}
+                </span>
+                {bundleTotals.savings > 0 && (
+                  <span className="font-bold text-emerald-500">
+                    {isMounted && lang === "bn"
+                      ? `৳${bundleTotals.savings} সাশ্রয়`
+                      : `Save ৳${bundleTotals.savings}`}
+                  </span>
+                )}
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-4">
-              {[product, ...frequentlyBoughtTogether].map((item, i) => (
-                <React.Fragment key={item.id}>
+              {bundleItems.map((item, i) => (
+                <React.Fragment key={`${item.id}-${i}`}>
                   {i > 0 && <Plus className={`w-4 h-4 ${t.mutedText}`} />}
                   <Link
                     href={`/products/${item.id}`}
@@ -1425,17 +1551,55 @@ function ProductDetailsContent() {
           </div>
 
           {reviews.length > 0 && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-              {[5, 4, 3, 2, 1].map((star) => (
-                <div
-                  key={star}
-                  className={`px-3 py-2 rounded-xl text-xs flex items-center justify-between ${t.surfaceAlt}`}
-                >
-                  <span className="font-bold text-amber-400">{star} ★</span>
-                  <span className={t.mutedText}>{ratingBreakdown[star] || 0}</span>
-                </div>
-              ))}
-            </div>
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {[5, 4, 3, 2, 1].map((star) => (
+                  <div
+                    key={star}
+                    className={`px-3 py-2 rounded-xl text-xs flex items-center justify-between ${t.surfaceAlt}`}
+                  >
+                    <span className="font-bold text-amber-400">{star} ★</span>
+                    <span className={t.mutedText}>
+                      {ratingBreakdown[star] || 0}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    {
+                      key: "all",
+                      label:
+                        isMounted && lang === "bn"
+                          ? `সব (${reviews.length})`
+                          : `All (${reviews.length})`,
+                    },
+                    {
+                      key: "photo",
+                      label:
+                        isMounted && lang === "bn" ? "ছবিসহ" : "With Photo",
+                    },
+                    {
+                      key: "5star",
+                      label: "5 ★",
+                    },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setReviewFilter(tab.key)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                      reviewFilter === tab.key ? t.chipActive : t.chipIdle
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </>
           )}
 
           <form onSubmit={handleReviewSubmit} className="space-y-3">
@@ -1566,14 +1730,14 @@ function ProductDetailsContent() {
             </div>
           </form>
 
-          {reviews.length === 0 ? (
+          {filteredReviews.length === 0 ? (
             <div
               className={`rounded-2xl p-6 text-center space-y-1 ${t.surfaceAlt}`}
             >
               <p className={`text-sm font-bold ${t.titleText}`}>
                 {isMounted && lang === "bn"
-                  ? "এই প্রোডাক্টে এখনো কোনো রিভিউ নেই"
-                  : "No reviews for this product yet"}
+                  ? "এই ফিল্টারে কোনো রিভিউ নেই"
+                  : "No reviews in this view yet"}
               </p>
               <p className={`text-xs ${t.mutedText}`}>
                 {isMounted && lang === "bn"
@@ -1583,7 +1747,7 @@ function ProductDetailsContent() {
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {reviews.map((r) => (
+              {filteredReviews.map((r) => (
                 <div
                   key={r.id}
                   suppressHydrationWarning
@@ -1649,6 +1813,65 @@ function ProductDetailsContent() {
             </div>
           )}
         </div>
+
+        {relatedProducts.length > 0 && (
+          <div
+            suppressHydrationWarning
+            className={`rounded-3xl p-6 space-y-4 ${t.surface}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className={`w-4 h-4 ${t.titleText}`} />
+                <h2 className={`text-lg font-bold ${t.titleText}`}>
+                  {isMounted && lang === "bn"
+                    ? "আরও পছন্দের প্রোডাক্ট"
+                    : "More You Might Like"}
+                </h2>
+              </div>
+              <Link
+                href="/"
+                className={`text-xs font-bold underline ${t.mutedText}`}
+              >
+                {isMounted && lang === "bn" ? "সব দেখুন" : "View All"}
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {relatedProducts.map((rel) => (
+                <Link
+                  key={rel.id}
+                  href={`/products/${rel.id}`}
+                  className={`group rounded-2xl p-3 flex flex-col justify-between gap-2.5 transition hover:opacity-95 ${t.surfaceAlt}`}
+                >
+                  <div className="aspect-square rounded-xl overflow-hidden p-2 flex items-center justify-center">
+                    <img
+                      src={rel.images[0]}
+                      alt={rel.name}
+                      className="w-full h-full object-contain transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <p className={`text-xs font-bold line-clamp-1 ${t.titleText}`}>
+                      {rel.name}
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <span className={`text-xs font-black ${t.titleText}`}>
+                        ৳{rel.price}
+                      </span>
+                      {rel.oldPrice && rel.oldPrice > rel.price && (
+                        <span
+                          className={`text-[11px] line-through ${t.mutedText}`}
+                        >
+                          ৳{rel.oldPrice}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
       </main>
 
       {lightboxImg && (

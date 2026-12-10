@@ -4,6 +4,7 @@ import { connectDB } from "@/app/lib/mongodb";
 import { Order } from "@/app/models/Order";
 import Product from "@/app/models/Product";
 import { hasAdminAccess } from "@/app/lib/adminAuth";
+import { sendAdminAlert } from "@/app/lib/notifyAdmin";
 
 const BRAND_NAME = "MAVÉRON";
 
@@ -358,7 +359,7 @@ export async function POST(req: NextRequest) {
 
       const qty = Math.max(1, Math.floor(Number(item?.quantity) || 1));
       const availableStock =
-        typeof dbProduct.stock === "number" ? dbProduct.stock : 10;
+        typeof dbProduct.stock === "number" ? dbProduct.stock : 0;
 
       if (availableStock <= 0 || qty > availableStock) {
         return NextResponse.json(
@@ -451,6 +452,7 @@ export async function POST(req: NextRequest) {
       courierTrackingCode: "",
       totalAmount: verifiedTotalAmount,
       status: "Pending",
+      stockDeducted: false,
       checkoutAt,
       orderTime: nowIso,
     };
@@ -473,13 +475,26 @@ export async function POST(req: NextRequest) {
 
     const order = await Order.create(orderPayload);
 
-    await Promise.allSettled(
-      sanitizedItems.map((item) =>
-        Product.findByIdAndUpdate(item.productId, {
-          $inc: { stock: -item.quantity },
-        })
-      )
+    const readableOrderId = String(
+      (order as Record<string, unknown>)?.orderId || order._id || ""
     );
+    const itemsSummary = sanitizedItems
+      .map((i) => `${i.name} (x${i.quantity})`)
+      .join(", ");
+    const methodLabel = body?.paymentMethod
+      ? `${String(body.paymentMethod).trim()} (${paymentType})`
+      : paymentType;
+
+    await sendAdminAlert({
+      type: trxId ? "PAYMENT_SUBMITTED" : "NEW_ORDER",
+      orderId: readableOrderId,
+      customerName,
+      phone: normalizedPhone,
+      amount: verifiedTotalAmount,
+      paymentMethod: methodLabel,
+      trxId: trxId || undefined,
+      itemsSummary,
+    });
 
     return NextResponse.json(
       {

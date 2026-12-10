@@ -24,10 +24,10 @@ const OrderSchema = new Schema(
         image: String,
       },
     ],
-    subtotalAmount: { type: Number, default: 0 }, // Due on delivery (COD)
-    deliveryCharge: { type: Number, default: 0 }, // Paid in advance
-    advancePaidAmount: { type: Number, default: 0 }, // Delivery charge paid now
-    codDueAmount: { type: Number, default: 0 }, // Remaining product amount at delivery
+    subtotalAmount: { type: Number, default: 0 },
+    deliveryCharge: { type: Number, default: 0 },
+    advancePaidAmount: { type: Number, default: 0 },
+    codDueAmount: { type: Number, default: 0 },
     advancePaymentStatus: {
       type: String,
       enum: ["pending_verification", "paid", "verified"],
@@ -35,12 +35,13 @@ const OrderSchema = new Schema(
     },
     advanceSenderNumber: { type: String, trim: true },
     advanceTrxId: { type: String, trim: true },
-    totalAmount: { type: Number, required: true }, // subtotalAmount + deliveryCharge
+    totalAmount: { type: Number, required: true },
     status: {
       type: String,
-      enum: ["Pending", "Confirmed", "Shipped", "Delivered", "Cancelled"],
+      enum: ["Pending", "Confirmed", "Shipped", "Delivered", "Cancelled", "Returned"],
       default: "Pending",
     },
+    stockDeducted: { type: Boolean, default: false, index: true },
   },
   { timestamps: true }
 );

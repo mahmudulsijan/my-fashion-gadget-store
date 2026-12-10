@@ -52,7 +52,7 @@ interface StaffActivityLogItem {
 }
 
 const BRAND_NAME = "MAVÉRON";
-const BRAND_TAGLINE = "ELEVATE YOUR EVERYDAY";
+const BRAND_TAGLINE = "Everyday Fashion & Tech";
 const LOGO_SRC = "/images/maveron-logo.png";
 const STAFFS_STORAGE_KEY = "fg_admin_staff_accounts";
 const ACTIVITY_STORAGE_KEY = "fg_admin_activity_timeline";

@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { connectDB } from "@/app/lib/mongodb";
 import { Order } from "@/app/models/Order";
+import Product from "@/app/models/Product";
+import StockLedger from "@/app/models/StockLedger";
 import { getAdminSession, hasAdminAccess } from "@/app/lib/adminAuth";
+import { applyDeliveredOrderStockDeduction } from "@/app/lib/stockLedger";
+import { sendAdminAlert } from "@/app/lib/notifyAdmin";
 
 const ALLOWED_STATUSES = [
   "Pending",
@@ -100,6 +104,56 @@ async function fetchLiveCourierStatus(
   return null;
 }
 
+async function restoreStockForReversedOrder(orderDoc: any) {
+  if (!orderDoc || !orderDoc.stockDeducted) {
+    return;
+  }
+
+  const items = Array.isArray(orderDoc.items) ? orderDoc.items : [];
+  const refCode =
+    orderDoc.orderId || orderDoc.courierTrackingCode || String(orderDoc._id || "");
+
+  for (const item of items) {
+    const qty = Math.max(0, Number(item.quantity || 0));
+    if (!qty) continue;
+
+    let product: any = null;
+    if (item.productId && mongoose.Types.ObjectId.isValid(String(item.productId))) {
+      product = await Product.findById(String(item.productId));
+    }
+    if (!product && item.name) {
+      product = await Product.findOne({ name: String(item.name).trim() });
+    }
+    if (!product) continue;
+
+    const currentStock = Number(product.stock ?? 0);
+    const nextStock = currentStock + qty;
+    const unitCost = Number(product.buyingPrice ?? 0);
+
+    product.stock = nextStock;
+    await product.save();
+
+    const variant = [item.color, item.size].filter(Boolean).join(" / ");
+
+    await StockLedger.create({
+      productId: product._id,
+      productName: product.name,
+      sku: product.sku || "",
+      variant,
+      type: "RETURN_IN",
+      quantityChange: qty,
+      balanceAfter: nextStock,
+      unitCost,
+      totalCost: Number((qty * unitCost).toFixed(2)),
+      reference: refCode,
+      note: `Stock restored on order ${orderDoc.status} (${qty} pcs)`,
+    });
+  }
+
+  orderDoc.stockDeducted = false;
+  await orderDoc.save();
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -173,65 +227,104 @@ export async function PATCH(
       );
     }
 
+    const existingOrder: any = await Order.findById(id);
+    if (!existingOrder) {
+      return NextResponse.json(
+        { success: false, message: "Order not found" },
+        { status: 404 }
+      );
+    }
+
+    const prevPaymentVerified = Boolean(existingOrder.paymentVerified);
+
     const body = await req.json();
-    const updates: Record<string, unknown> = {};
     const nowIso = new Date().toISOString();
+    let nextStatus = existingOrder.status as string;
 
     if (typeof body.status === "string" && body.status.trim()) {
-      const nextStatus = body.status.trim();
-      if (!ALLOWED_STATUSES.includes(nextStatus)) {
+      const candidateStatus = body.status.trim();
+      if (!ALLOWED_STATUSES.includes(candidateStatus)) {
         return NextResponse.json(
           { success: false, message: "Invalid order status" },
           { status: 400 }
         );
       }
-      updates.status = nextStatus;
-      updates.statusUpdatedAt = nowIso;
-    }
-
-    if (typeof body.address === "string" && body.address.trim()) {
-      updates.address = body.address.trim();
-    }
-
-    if (typeof body.paymentVerified === "boolean") {
-      updates.paymentVerified = body.paymentVerified;
-      updates.paymentVerifiedAt = body.paymentVerified ? nowIso : null;
-    }
-
-    if (typeof body.courierName === "string") {
-      updates.courierName = body.courierName.trim();
-    }
-
-    if (typeof body.courierTrackingCode === "string") {
-      updates.courierTrackingCode = body.courierTrackingCode.trim();
-      if (body.courierTrackingCode.trim()) {
-        updates.courierDispatchedAt = nowIso;
-      }
-    }
-
-    if (Object.keys(updates).length === 0) {
+      nextStatus = candidateStatus;
+      existingOrder.status = nextStatus;
+      existingOrder.set("statusUpdatedAt", nowIso);
+    } else if (
+      typeof body.address !== "string" &&
+      typeof body.paymentVerified !== "boolean" &&
+      typeof body.courierName !== "string" &&
+      typeof body.courierTrackingCode !== "string"
+    ) {
       return NextResponse.json(
         { success: false, message: "No valid fields to update" },
         { status: 400 }
       );
     }
 
-    updates.lastUpdatedByRole = session.role;
-    updates.lastUpdatedById = session.adminId;
-    updates.lastUpdatedAt = nowIso;
+    if (typeof body.address === "string" && body.address.trim()) {
+      existingOrder.address = body.address.trim();
+    }
 
-    const updatedOrder = await Order.findByIdAndUpdate(
-      id,
-      { $set: updates },
-      { new: true, runValidators: true, strict: false }
-    ).lean();
-
-    if (!updatedOrder) {
-      return NextResponse.json(
-        { success: false, message: "Order not found" },
-        { status: 404 }
+    if (typeof body.paymentVerified === "boolean") {
+      existingOrder.set("paymentVerified", body.paymentVerified);
+      existingOrder.set(
+        "paymentVerifiedAt",
+        body.paymentVerified ? nowIso : null
       );
     }
+
+    if (typeof body.courierName === "string") {
+      existingOrder.set("courierName", body.courierName.trim());
+    }
+
+    if (typeof body.courierTrackingCode === "string") {
+      const trimmedCode = body.courierTrackingCode.trim();
+      existingOrder.set("courierTrackingCode", trimmedCode);
+      if (trimmedCode) {
+        existingOrder.set("courierDispatchedAt", nowIso);
+      }
+    }
+
+    existingOrder.set("lastUpdatedByRole", session.role);
+    existingOrder.set("lastUpdatedById", session.adminId);
+    existingOrder.set("lastUpdatedAt", nowIso);
+
+    await existingOrder.save();
+
+    if (!prevPaymentVerified && Boolean(existingOrder.paymentVerified)) {
+      const readableOrderId = String(
+        existingOrder.orderId || existingOrder._id || id
+      );
+      await sendAdminAlert({
+        type: "PAYMENT_SUBMITTED",
+        orderId: readableOrderId,
+        customerName: String(existingOrder.customerName || "Customer"),
+        phone: String(existingOrder.phone || ""),
+        amount: Number(
+          existingOrder.advancePaidAmount || existingOrder.totalAmount || 0
+        ),
+        paymentMethod: String(existingOrder.paymentMethod || "Verified"),
+        trxId: String(existingOrder.advanceTrxId || "") || undefined,
+      });
+    }
+
+    // ডেলিভারি কমপ্লিট হলে স্টক বাদ দেওয়া (শুধু একবারই)
+    if (nextStatus === "Delivered" && !existingOrder.stockDeducted) {
+      await applyDeliveredOrderStockDeduction(existingOrder);
+    }
+
+    // আগে Delivered হয়ে স্টক কাটা থাকলে, পরে Returned বা Cancelled হলে স্টক ফেরত আনা
+    if (
+      (nextStatus === "Returned" || nextStatus === "Cancelled") &&
+      existingOrder.stockDeducted
+    ) {
+      await restoreStockForReversedOrder(existingOrder);
+    }
+
+    const updatedOrder = await Order.findById(id).lean();
 
     return NextResponse.json({
       success: true,

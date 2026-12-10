@@ -12,7 +12,7 @@ const plusJakarta = Plus_Jakarta_Sans({
 });
 
 const BRAND_NAME = "MAVÉRON";
-const BRAND_TAGLINE = "Elevate Your Everyday";
+const BRAND_TAGLINE = "Everyday Fashion & Tech";
 const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL || "https://maveron-store.vercel.app";
 const LOGO_ICON = "/images/maveron-logo.png";
